@@ -1,0 +1,8 @@
+Package: com.aza.liquidwa
+Name: LiquidWA
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Cristal líquido (Liquid Glass) para WhatsApp, con ajustes de transparencia, redondeo y colores.
+Maintainer: AZA
+Author: AZA
+Section: Tweaks

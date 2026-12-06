@@ -1,0 +1,8 @@
+// LiquidWA — panel de ajustes dentro de WhatsApp
+// Por AZA
+
+#import <UIKit/UIKit.h>
+
+@interface LGSettingsViewController : UITableViewController
++ (void)presentFromTopViewController;
+@end
