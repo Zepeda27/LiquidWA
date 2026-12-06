@@ -509,6 +509,12 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     [_sheenView addMotionEffect:g];
 }
 
+- (void)setSolidTint:(BOOL)v {
+    if (_solidTint == v) return;
+    _solidTint = v;
+    [self refresh];
+}
+
 - (void)setTintOverride:(UIColor *)c {
     if (c == _tintOverride || [c isEqual:_tintOverride]) return;
     _tintOverride = c;
@@ -550,6 +556,8 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     if (color) {
         base = color;
         a = native ? opacity * 0.45 : 0.18 + opacity * 0.6;
+        // Burbujas con «Reemplazar colores»: el color se ve de verdad (antes casi transparente)
+        if (self.solidTint) a = 0.62 + opacity * 0.33;
     } else {
         base = dark ? UIColor.blackColor : UIColor.whiteColor;
         a = opacity * 0.85;

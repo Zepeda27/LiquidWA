@@ -99,6 +99,7 @@ FOUNDATION_EXPORT BOOL LGIsExcluded(UIView *v);
 @property (nonatomic) CGAffineTransform maskTransform;  // p. ej. imagen espejada
 @property (nonatomic, strong) UIBezierPath *maskPath;   // forma exacta (trazado de la burbuja)
 @property (nonatomic) BOOL gradientTint;                // degradado del tema en lugar de color plano
+@property (nonatomic) BOOL solidTint;                   // burbujas: el color elegido se ve fuerte (reemplaza al de WhatsApp)
 - (void)refresh;
 @end
 

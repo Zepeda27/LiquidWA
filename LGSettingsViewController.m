@@ -316,7 +316,7 @@ static const CGFloat kHeaderCompactH = 186;
             LGActionRow(@"Restablecer ajustes", @selector(resetPrefs), YES),
             LGActionRow(@"Reiniciar WhatsApp", @selector(restartApp), YES),
         ]),
-        LGMakeSection(nil, @"LiquidWA 2.3 · Desarrollado por AZA", @[]),
+        LGMakeSection(nil, @"LiquidWA 2.4 · Desarrollado por AZA", @[]),
     ];
 }
 
