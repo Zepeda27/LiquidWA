@@ -61,6 +61,7 @@ static char kLGRowKey;
 #pragma mark - Vista previa
 
 @interface LGPreviewHeader : UIView
+@property (nonatomic) BOOL compact;   // oculta título y filtros para dejar más espacio
 @end
 
 @implementation LGPreviewHeader {
@@ -68,6 +69,7 @@ static char kLGRowKey;
     LGGlassView *_card, *_chip1, *_chip2, *_bubbleIn, *_bubbleOut;
     UILabel *_title, *_subtitle, *_name, *_message, *_chipLabel1, *_chipLabel2, *_inLabel, *_outLabel;
     UIView *_avatar;
+    UIImageView *_toggleIcon;
 }
 
 - (UILabel *)label:(UIFont *)font color:(UIColor *)c {
@@ -112,28 +114,42 @@ static char kLGRowKey;
         _outLabel = [self label:[UIFont systemFontOfSize:14] color:UIColor.labelColor];
         _outLabel.text = @"¡Quedó brutal!";
         for (UIView *v in @[_title, _subtitle, _chipLabel1, _chipLabel2, _avatar, _name, _message, _inLabel, _outLabel]) [self addSubview:v];
+
+        _toggleIcon = [UIImageView new];
+        _toggleIcon.tintColor = UIColor.secondaryLabelColor;
+        _toggleIcon.contentMode = UIViewContentModeCenter;
+        [self addSubview:_toggleIcon];
     }
     return self;
+}
+
+- (void)setCompact:(BOOL)compact {
+    _compact = compact;
+    [self setNeedsLayout];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
+    CGFloat dy = self.compact ? -92 : 0;
     _backdrop.frame = self.bounds;
     [_backdrop setNeedsLayout];
+    for (UIView *v in @[_title, _subtitle, _chip1, _chip2, _chipLabel1, _chipLabel2]) v.hidden = self.compact;
     _title.frame = CGRectMake(18, 12, w - 36, 32);
     _subtitle.frame = CGRectMake(18, 42, w - 36, 16);
     _chip1.frame = CGRectMake(18, 68, 72, 28);
     _chip2.frame = CGRectMake(98, 68, 92, 28);
     _chipLabel1.frame = _chip1.frame;
     _chipLabel2.frame = _chip2.frame;
+    _toggleIcon.image = [UIImage systemImageNamed:self.compact ? @"chevron.down.circle.fill" : @"chevron.up.circle.fill"];
+    _toggleIcon.frame = CGRectMake(w - 40, 8, 32, 32);
 
     CGFloat sp = LGF(LGK_SPACING);
-    _card.frame = CGRectMake(8 + sp, 104, w - 2 * (8 + sp), 60);
-    _avatar.frame = CGRectMake(CGRectGetMinX(_card.frame) + 12, 114, 40, 40);
+    _card.frame = CGRectMake(8 + sp, 104 + dy, w - 2 * (8 + sp) - (self.compact ? 34 : 0), 60);
+    _avatar.frame = CGRectMake(CGRectGetMinX(_card.frame) + 12, 114 + dy, 40, 40);
     _avatar.backgroundColor = LGAccentColor();
-    _name.frame = CGRectMake(CGRectGetMaxX(_avatar.frame) + 12, 116, w - 130, 19);
-    _message.frame = CGRectMake(CGRectGetMaxX(_avatar.frame) + 12, 136, w - 130, 17);
+    _name.frame = CGRectMake(CGRectGetMaxX(_avatar.frame) + 12, 116 + dy, w - 170, 19);
+    _message.frame = CGRectMake(CGRectGetMaxX(_avatar.frame) + 12, 136 + dy, w - 170, 17);
 
     // Burbujas de ejemplo
     CGFloat s = LGF(LGK_BUBBLE_SCALE);
@@ -143,8 +159,8 @@ static char kLGRowKey;
     _bubbleIn.tintOverride = LGC(LGK_OTHER_BUBBLE);
     _bubbleOut.tintOverride = LGC(LGK_MY_BUBBLE);
     CGSize inSize = CGSizeMake(190 * s, 34 * s), outSize = CGSizeMake(130 * s, 34 * s);
-    _bubbleIn.frame = CGRectMake(14, 176, inSize.width, inSize.height);
-    _bubbleOut.frame = CGRectMake(w - 14 - outSize.width, 176 + inSize.height + 8, outSize.width, outSize.height);
+    _bubbleIn.frame = CGRectMake(14, 176 + dy, inSize.width, inSize.height);
+    _bubbleOut.frame = CGRectMake(w - 14 - outSize.width, 176 + dy + inSize.height + 8, outSize.width, outSize.height);
     _inLabel.font = [UIFont systemFontOfSize:14 * s];
     _outLabel.font = [UIFont systemFontOfSize:14 * s];
     _inLabel.frame = CGRectInset(_bubbleIn.frame, 12 * s, 0);
@@ -160,9 +176,13 @@ static char kLGRowKey;
 @interface LGSettingsViewController () <UITextFieldDelegate>
 @property (nonatomic, strong) NSArray<LGSection *> *sections;
 @property (nonatomic, strong) LGPreviewHeader *preview;
+@property (nonatomic, strong) NSLayoutConstraint *previewHeight;
+@property (nonatomic, strong, readwrite) UITableView *tableView;
 @end
 
 static const CGFloat kHeaderH = 278;
+static const CGFloat kHeaderCompactH = 186;
+#define LGK_PREVIEW_COMPACT @"LGWA_previewCompact"
 
 @implementation LGSettingsViewController
 
@@ -172,12 +192,13 @@ static const CGFloat kHeaderH = 278;
     if ([top isKindOfClass:UINavigationController.class] &&
         [((UINavigationController *)top).viewControllers.firstObject isKindOfClass:self]) return;
 
-    LGSettingsViewController *vc = [[self alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    LGSettingsViewController *vc = [self new];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     UISheetPresentationController *sheet = nav.sheetPresentationController;
     sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
     sheet.prefersGrabberVisible = YES;
+    sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
     [top presentViewController:nav animated:YES completion:nil];
 }
 
@@ -187,11 +208,35 @@ static const CGFloat kHeaderH = 278;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
 
-    UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, kHeaderH + 12)];
-    self.preview = [[LGPreviewHeader alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, kHeaderH)];
-    [wrap addSubview:self.preview];
-    self.tableView.tableHeaderView = wrap;
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+
+    // Vista previa fija arriba: no se mueve al desplazar los ajustes
+    BOOL compact = [NSUserDefaults.standardUserDefaults boolForKey:LGK_PREVIEW_COMPACT];
+    self.preview = [LGPreviewHeader new];
+    self.preview.compact = compact;
+    self.preview.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.preview addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(togglePreview)]];
+
+    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+    self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [self.view addSubview:self.tableView];
+    [self.view addSubview:self.preview];
+
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    self.previewHeight = [self.preview.heightAnchor constraintEqualToConstant:compact ? kHeaderCompactH : kHeaderH];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.preview.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6],
+        [self.preview.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [self.preview.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        self.previewHeight,
+        [self.tableView.topAnchor constraintEqualToAnchor:self.preview.bottomAnchor constant:4],
+        [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
 
     LGRow *style = [LGRow new];
     style.type = LGRowSegment; style.title = @"Tipo de vidrio"; style.key = LGK_CLEAR;
@@ -229,7 +274,7 @@ static const CGFloat kHeaderH = 278;
             LGSwitchRow(@"Fondo degradado", LGK_GRADIENT),
             LGSwitchRow(@"Fondo animado", LGK_ANIMATED),
         ]),
-        LGMakeSection(@"Chat", @"«Color original» es cuánto se ve el verde/blanco de WhatsApp debajo del vidrio.", @[
+        LGMakeSection(@"Chat", @"El vidrio copia la forma exacta de cada burbuja, con su colita. «Color original» es cuánto se ve el verde/gris de WhatsApp debajo. La muestra «Tema» usa el color del tema del fondo.", @[
             LGSwitchRow(@"Burbujas de vidrio", LGK_CHAT_BUBBLES),
             LGSliderRow(@"Tamaño de burbuja", LGK_BUBBLE_SCALE, 0.8, 1.2, YES),
             LGSliderRow(@"Redondeo de burbuja", LGK_BUBBLE_RADIUS, 4, 30, NO),
@@ -237,6 +282,7 @@ static const CGFloat kHeaderH = 278;
             LGPaletteRow(@"Mis burbujas", LGK_MY_BUBBLE, YES),
             LGPaletteRow(@"Burbujas recibidas", LGK_OTHER_BUBBLE, YES),
             LGSwitchRow(@"Barra de escribir de vidrio", LGK_CHAT_COMPOSER),
+            LGSwitchRow(@"Fondo del tema en el chat", LGK_CHAT_BG),
         ]),
         LGMakeSection(@"Elementos", @"Algunos cambios, sobre todo al desactivar, se ven completos después de reiniciar WhatsApp.", @[
             LGSwitchRow(@"Chats en tarjetas flotantes", LGK_CARDS),
@@ -260,7 +306,7 @@ static const CGFloat kHeaderH = 278;
             LGActionRow(@"Restablecer ajustes", @selector(resetPrefs), YES),
             LGActionRow(@"Reiniciar WhatsApp", @selector(restartApp), YES),
         ]),
-        LGMakeSection(nil, @"LiquidWA 2.0 · Desarrollado por AZA", @[]),
+        LGMakeSection(nil, @"LiquidWA 2.2 · Desarrollado por AZA", @[]),
     ];
 }
 
@@ -274,17 +320,19 @@ static const CGFloat kHeaderH = 278;
     [NSNotificationCenter.defaultCenter postNotificationName:LGSettingsVisibilityNotification object:nil userInfo:@{@"visible": @NO}];
 }
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    UIView *wrap = self.tableView.tableHeaderView;
-    CGFloat w = self.tableView.bounds.size.width;
-    CGFloat margin = self.tableView.layoutMargins.left;
-    if (wrap.bounds.size.width != w) {
-        wrap.frame = CGRectMake(0, 0, w, kHeaderH + 12);
-        self.tableView.tableHeaderView = wrap;
-    }
-    self.preview.frame = CGRectMake(margin, 8, w - 2 * margin, kHeaderH);
+- (void)togglePreview {
+    BOOL compact = !self.preview.compact;
+    [NSUserDefaults.standardUserDefaults setBool:compact forKey:LGK_PREVIEW_COMPACT];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    self.previewHeight.constant = compact ? kHeaderCompactH : kHeaderH;
+    [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0.3 options:0 animations:^{
+        self.preview.compact = compact;
+        [self.view layoutIfNeeded];
+        [self.preview layoutIfNeeded];
+    } completion:nil];
 }
+
+
 
 - (void)close {
     [self.view endEditing:YES];
@@ -370,8 +418,25 @@ static const CGFloat kHeaderH = 278;
         [none addTarget:self action:@selector(swatchTapped:) forControlEvents:UIControlEventTouchUpInside];
         [strip addSubview:none];
         x += 42;
+
+        // Color del tema (se adapta solo al cambiar de tema)
+        UIButton *theme = [self swatch:x selected:[current isEqualToString:@"theme"]];
+        CAGradientLayer *gl = [CAGradientLayer layer];
+        gl.frame = CGRectMake(0, 0, 32, 32);
+        NSArray<UIColor *> *tc = LGThemeColors(LGPrefs.theme, self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+        gl.colors = @[(id)tc[2].CGColor, (id)tc[3].CGColor];
+        gl.startPoint = CGPointMake(0, 0);
+        gl.endPoint = CGPointMake(1, 1);
+        [theme.layer insertSublayer:gl atIndex:0];
+        [theme setImage:[UIImage systemImageNamed:@"paintpalette.fill"] forState:UIControlStateNormal];
+        theme.tintColor = UIColor.whiteColor;
+        theme.accessibilityIdentifier = @"theme";
+        objc_setAssociatedObject(theme, &kLGRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [theme addTarget:self action:@selector(swatchTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [strip addSubview:theme];
+        x += 42;
     }
-    BOOL matched = current.length == 0;
+    BOOL matched = current.length == 0 || [current isEqualToString:@"theme"];
     for (NSString *hex in LGPaletteHexes()) {
         BOOL sel = [hex caseInsensitiveCompare:current] == NSOrderedSame;
         matched |= sel;

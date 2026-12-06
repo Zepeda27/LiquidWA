@@ -27,10 +27,11 @@
 #define LGK_SEARCH         @"LGWA_search"
 #define LGK_CHAT_BUBBLES   @"LGWA_chatBubbles"
 #define LGK_CHAT_COMPOSER  @"LGWA_chatComposer"
+#define LGK_CHAT_BG        @"LGWA_chatThemeBg"     // fondo del tema dentro del chat
 #define LGK_BUBBLE_SCALE   @"LGWA_bubbleScale"    // 0.8–1.2
 #define LGK_BUBBLE_RADIUS  @"LGWA_bubbleRadius"
 #define LGK_BUBBLE_KEEP    @"LGWA_bubbleKeep"     // 0–1: cuánto se ve el color original de WhatsApp
-#define LGK_MY_BUBBLE      @"LGWA_myBubbleColor"
+#define LGK_MY_BUBBLE      @"LGWA_myBubbleColor"   // hex, "" o "theme"
 #define LGK_OTHER_BUBBLE   @"LGWA_otherBubbleColor"
 #define LGK_FLOAT_BUTTON   @"LGWA_floatingButton"
 #define LGK_FLOAT_POS      @"LGWA_floatingPos"
@@ -52,7 +53,7 @@ FOUNDATION_EXPORT NSString *const LGSettingsVisibilityNotification;
 + (BOOL)boolFor:(NSString *)key;
 + (CGFloat)floatFor:(NSString *)key;
 + (NSString *)stringFor:(NSString *)key;
-+ (UIColor *)colorFor:(NSString *)key;      // nil si está vacío
++ (UIColor *)colorFor:(NSString *)key;      // nil si está vacío · "theme" = color del tema
 + (NSInteger)theme;
 + (NSArray<NSString *> *)excludedKeywords;
 + (void)savePref:(id)value forKey:(NSString *)key notify:(BOOL)notify;
@@ -87,6 +88,9 @@ FOUNDATION_EXPORT BOOL LGIsExcluded(UIView *v);
 @property (nonatomic) CACornerMask cornerMask;   // esquinas a redondear
 @property (nonatomic) BOOL highlighted;          // pulsado/seleccionado
 @property (nonatomic, strong) UIColor *tintOverride; // color propio (burbujas)
+@property (nonatomic, strong) UIImage *maskImage;       // forma exacta (imagen de la burbuja, con colita)
+@property (nonatomic) CGAffineTransform maskTransform;  // p. ej. imagen espejada
+@property (nonatomic, strong) UIBezierPath *maskPath;   // forma exacta (trazado de la burbuja)
 - (void)refresh;
 @end
 

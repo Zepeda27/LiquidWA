@@ -1,6 +1,14 @@
-# LiquidWA 2.0 ✨ — Liquid Glass para WhatsApp
+# LiquidWA 2.1 ✨ — Liquid Glass para WhatsApp
 
 Tweak (.dylib) que le da a WhatsApp un estilo de vidrio líquido. Desarrollado por **AZA**.
+
+## Novedades de la 2.1
+
+- **Novedades / Estados** ahora también con fondo de tema y tarjetas de vidrio (funciona en listas transparentes).
+- **Burbujas con la forma exacta**: el vidrio copia la silueta de cada burbuja, incluida la **colita**.
+- **Color «Tema»** en las paletas: tus burbujas toman el color del tema y cambian solas al cambiar de tema.
+- **Fondo del tema en el chat** (opcional): reemplaza el fondo de pantalla del chat por el degradado del tema.
+- Detección del chat más precisa (por la barra de escribir).
 
 ## Novedades de la 2.0
 

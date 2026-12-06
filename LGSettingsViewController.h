@@ -3,6 +3,7 @@
 
 #import <UIKit/UIKit.h>
 
-@interface LGSettingsViewController : UITableViewController
+@interface LGSettingsViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong, readonly) UITableView *tableView;
 + (void)presentFromTopViewController;
 @end

@@ -45,10 +45,11 @@ static NSMutableDictionary<NSString *, UIColor *> *sColorCache;
         LGK_SEARCH: @YES,
         LGK_CHAT_BUBBLES: @YES,
         LGK_CHAT_COMPOSER: @YES,
+        LGK_CHAT_BG: @NO,
         LGK_BUBBLE_SCALE: @1.0,
         LGK_BUBBLE_RADIUS: @18,
         LGK_BUBBLE_KEEP: @0.35,
-        LGK_MY_BUBBLE: @"",
+        LGK_MY_BUBBLE: @"theme",
         LGK_OTHER_BUBBLE: @"",
         LGK_FLOAT_BUTTON: @YES,
         LGK_FLOAT_POS: @"",
@@ -86,6 +87,7 @@ static NSMutableDictionary<NSString *, UIColor *> *sColorCache;
 + (UIColor *)colorFor:(NSString *)key {
     NSString *hex = [self stringFor:key];
     if (!hex.length) return nil;
+    if ([hex isEqualToString:@"theme"]) return LGAccentColor();
     UIColor *c = sColorCache[key];
     if (!c) {
         c = LGColorFromHex(hex);
@@ -334,6 +336,21 @@ BOOL LGIsExcluded(UIView *v) {
 
 static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
 
+/// Máscara con forma de trazado (para burbujas dibujadas con CAShapeLayer)
+@interface LGShapeMaskView : UIView
+@property (nonatomic, strong) UIBezierPath *path;
+@end
+
+@implementation LGShapeMaskView
++ (Class)layerClass { return CAShapeLayer.class; }
+- (void)setPath:(UIBezierPath *)path {
+    _path = path;
+    CAShapeLayer *l = (CAShapeLayer *)self.layer;
+    l.fillColor = UIColor.blackColor.CGColor;
+    l.path = path.CGPath;
+}
+@end
+
 @implementation LGGlassView {
     UIVisualEffectView *_blur;   // desenfoque extra (debajo)
     UIVisualEffectView *_fx;     // vidrio
@@ -350,6 +367,7 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
         self.backgroundColor = UIColor.clearColor;
         self.layer.cornerCurve = kCACornerCurveContinuous;
         _cornerMask = kAllCorners;
+        _maskTransform = CGAffineTransformIdentity;
         _lastRadius = -1;
 
         _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
@@ -379,6 +397,49 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
 - (void)setFixedRadius:(CGFloat)v { if (_fixedRadius != v) { _fixedRadius = v; _lastRadius = -1; [self setNeedsLayout]; } }
 - (void)setCornerMask:(CACornerMask)v { if (_cornerMask != v) { _cornerMask = v; _lastRadius = -1; [self setNeedsLayout]; } }
 - (void)setHighlighted:(BOOL)v { if (_highlighted != v) { _highlighted = v; [self refresh]; } }
+
+- (BOOL)isShaped { return _maskImage != nil || _maskPath != nil; }
+
+- (void)setMaskImage:(UIImage *)img {
+    if (img == _maskImage) return;
+    _maskImage = img;
+    _lastRadius = -1;
+    [self refresh];
+    [self setNeedsLayout];
+}
+
+- (void)setMaskPath:(UIBezierPath *)path {
+    if (path == _maskPath || (path && _maskPath && CGPathEqualToPath(path.CGPath, _maskPath.CGPath))) return;
+    _maskPath = path;
+    _lastRadius = -1;
+    [self refresh];
+    [self setNeedsLayout];
+}
+
+- (void)setMaskTransform:(CGAffineTransform)t {
+    if (CGAffineTransformEqualToTransform(t, _maskTransform)) return;
+    _maskTransform = t;
+    [self setNeedsLayout];
+}
+
+// Cada vista con efecto necesita su propia máscara (si no, el vidrio se rompe)
+- (void)applyShapeMaskTo:(UIView *)v {
+    if (![self isShaped]) { v.maskView = nil; return; }
+    UIView *m = v.maskView;
+    if (_maskImage) {
+        UIImageView *iv = [m isKindOfClass:UIImageView.class] ? (UIImageView *)m : nil;
+        if (!iv) { iv = [UIImageView new]; iv.contentMode = UIViewContentModeScaleToFill; v.maskView = iv; }
+        if (iv.image != _maskImage) iv.image = _maskImage;
+        iv.transform = CGAffineTransformIdentity;
+        iv.frame = v.bounds;
+        iv.transform = _maskTransform;
+    } else {
+        LGShapeMaskView *sv = [m isKindOfClass:LGShapeMaskView.class] ? (LGShapeMaskView *)m : nil;
+        if (!sv) { sv = [LGShapeMaskView new]; v.maskView = sv; }
+        sv.frame = v.bounds;
+        if (sv.path != _maskPath) sv.path = _maskPath;
+    }
+}
 
 - (void)setTintOverride:(UIColor *)c {
     if (c == _tintOverride || [c isEqual:_tintOverride]) return;
@@ -432,8 +493,8 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:dark ? 0.10 : 0.30].CGColor,
                       (id)[UIColor colorWithWhite:1 alpha:0].CGColor,
                       (id)[UIColor colorWithWhite:1 alpha:dark ? 0.04 : 0.12].CGColor];
-    _sheen.hidden = !LGB(LGK_BORDERS);
-    self.layer.borderWidth = LGB(LGK_BORDERS) ? 0.75 : 0;
+    _sheen.hidden = !LGB(LGK_BORDERS) || [self isShaped];
+    self.layer.borderWidth = (LGB(LGK_BORDERS) && ![self isShaped]) ? 0.75 : 0;
     self.layer.borderColor = [UIColor colorWithWhite:1 alpha:dark ? 0.16 : 0.55].CGColor;
     _lastRadius = -1;
 }
@@ -449,6 +510,22 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     _fx.frame = b;
     _tint.frame = b;
     _sheen.frame = b;
+    if ([self isShaped]) {
+        // Forma exacta de la burbuja (con colita): sin redondeo propio
+        for (UIView *v in @[_blur, _fx, _tint]) [self applyShapeMaskTo:v];
+        if (_lastRadius != 0) {
+            _lastRadius = 0;
+            self.layer.cornerRadius = 0;
+            _fx.layer.cornerRadius = 0;
+            self.clipsToBounds = NO;
+        }
+        [CATransaction commit];
+        return;
+    }
+    if (_blur.maskView || _fx.maskView || _tint.maskView) {
+        for (UIView *v in @[_blur, _fx, _tint]) v.maskView = nil;
+        self.clipsToBounds = YES;
+    }
     CGFloat r = [self currentRadius];
     if (r != _lastRadius) {
         _lastRadius = r;
@@ -605,6 +682,9 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     _base.frame = self.bounds;
     _blob1.frame = CGRectMake(-0.30 * w, 0.02 * h, 1.0 * w, 1.0 * w);
     _blob2.frame = CGRectMake(0.30 * w, 0.45 * h, 1.1 * w, 1.1 * w);
+    // Si la lista está invertida (chat), enderezar el degradado
+    CGAffineTransform t = self.superview.transform;
+    self.layer.sublayerTransform = CATransform3DMakeScale(t.a < 0 ? -1 : 1, t.d < 0 ? -1 : 1, 1);
     [CATransaction commit];
 }
 
