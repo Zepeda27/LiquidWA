@@ -1,4 +1,4 @@
-// LiquidWA — núcleo
+// LiquidWA 2.0 — núcleo
 // Por AZA
 
 #import "LGCore.h"
@@ -6,88 +6,100 @@
 #import <objc/message.h>
 
 NSString *const LGPrefsChangedNotification = @"LGWAPrefsChangedNotification";
+NSString *const LGSettingsVisibilityNotification = @"LGWASettingsVisibilityNotification";
+
+@implementation LGWeakBox
+@end
 
 #pragma mark - Ajustes
 
 static NSUInteger sVersion = 1;
-static BOOL sEnabled, sNative, sClear, sBorders, sCards, sChips, sGradient, sGrouped, sBars, sTab, sSearch;
-static CGFloat sTransp, sRadius, sSpacing;
-static NSInteger sTheme;
+static NSDictionary *sValues;
 static NSArray<NSString *> *sExcluded;
+static NSMutableDictionary<NSString *, UIColor *> *sColorCache;
 
 @implementation LGPrefs
 
 + (NSDictionary *)defaults {
     return @{
-        LGK_ENABLED:  @YES,
-        LGK_NATIVE:   @YES,
-        LGK_CLEAR:    @NO,
-        LGK_BORDERS:  @YES,
-        LGK_CARDS:    @YES,
-        LGK_CHIPS:    @YES,
+        LGK_ENABLED: @YES,
+        LGK_NATIVE: @YES,
+        LGK_CLEAR: @NO,
+        LGK_BORDERS: @YES,
+        LGK_SHADOW: @YES,
+        LGK_OPACITY: @0.0,
+        LGK_BLUR: @0.25,
+        LGK_TINT: @"",
+        LGK_RADIUS: @22,
+        LGK_SPACING: @8,
+        LGK_THEME: @0,
+        LGK_BG_TOP: @"#D4EEDC",
+        LGK_BG_BOTTOM: @"#86C49E",
+        LGK_ANIMATED: @NO,
         LGK_GRADIENT: @YES,
-        LGK_GROUPED:  @YES,
-        LGK_BARS:     @YES,
-        LGK_TAB:      @YES,
-        LGK_SEARCH:   @YES,
-        LGK_TRANSP:   @0.55,
-        LGK_RADIUS:   @22,
-        LGK_SPACING:  @8,
-        LGK_THEME:    @0,
-        LGK_EXCLUDE:  @"",
+        LGK_CARDS: @YES,
+        LGK_CHIPS: @YES,
+        LGK_GROUPED: @YES,
+        LGK_BARS: @YES,
+        LGK_TAB: @YES,
+        LGK_SEARCH: @YES,
+        LGK_CHAT_BUBBLES: @YES,
+        LGK_CHAT_COMPOSER: @YES,
+        LGK_BUBBLE_SCALE: @1.0,
+        LGK_BUBBLE_RADIUS: @18,
+        LGK_BUBBLE_KEEP: @0.35,
+        LGK_MY_BUBBLE: @"",
+        LGK_OTHER_BUBBLE: @"",
+        LGK_FLOAT_BUTTON: @YES,
+        LGK_FLOAT_POS: @"",
+        LGK_SHAKE: @YES,
+        LGK_EXCLUDE: @"",
     };
 }
 
 + (void)reload {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    [d registerDefaults:[self defaults]];
-    sEnabled  = [d boolForKey:LGK_ENABLED];
-    sNative   = [d boolForKey:LGK_NATIVE];
-    sClear    = [d boolForKey:LGK_CLEAR];
-    sBorders  = [d boolForKey:LGK_BORDERS];
-    sCards    = [d boolForKey:LGK_CARDS];
-    sChips    = [d boolForKey:LGK_CHIPS];
-    sGradient = [d boolForKey:LGK_GRADIENT];
-    sGrouped  = [d boolForKey:LGK_GROUPED];
-    sBars     = [d boolForKey:LGK_BARS];
-    sTab      = [d boolForKey:LGK_TAB];
-    sSearch   = [d boolForKey:LGK_SEARCH];
-    sTransp   = MIN(MAX([d doubleForKey:LGK_TRANSP], 0), 1);
-    sRadius   = MIN(MAX([d doubleForKey:LGK_RADIUS], 0), 44);
-    sSpacing  = MIN(MAX([d doubleForKey:LGK_SPACING], 0), 24);
-    sTheme    = [d integerForKey:LGK_THEME];
-    if (sTheme < 0 || sTheme >= (NSInteger)LGThemeNames().count) sTheme = 0;
+    NSDictionary *defs = [self defaults];
+    NSMutableDictionary *vals = [NSMutableDictionary dictionaryWithCapacity:defs.count];
+    for (NSString *k in defs) vals[k] = [d objectForKey:k] ?: defs[k];
+    sValues = vals;
 
     NSMutableArray *words = [NSMutableArray array];
-    for (NSString *p in [([d stringForKey:LGK_EXCLUDE] ?: @"") componentsSeparatedByString:@","]) {
+    for (NSString *p in [[self stringFor:LGK_EXCLUDE] componentsSeparatedByString:@","]) {
         NSString *t = [p stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (t.length) [words addObject:t];
     }
     sExcluded = words;
+    sColorCache = [NSMutableDictionary dictionary];
     sVersion++;
 }
 
 + (NSUInteger)version { return sVersion; }
-+ (BOOL)enabled { return sEnabled; }
-+ (BOOL)nativeGlass { return sNative; }
-+ (BOOL)clearGlass { return sClear; }
-+ (BOOL)borders { return sBorders; }
-+ (BOOL)cards { return sCards; }
-+ (BOOL)chips { return sChips; }
-+ (BOOL)gradient { return sGradient; }
-+ (BOOL)groupedGlass { return sGrouped; }
-+ (BOOL)bars { return sBars; }
-+ (BOOL)tabCapsule { return sTab; }
-+ (BOOL)search { return sSearch; }
-+ (CGFloat)transparency { return sTransp; }
-+ (CGFloat)radius { return sRadius; }
-+ (CGFloat)spacing { return sSpacing; }
-+ (NSInteger)theme { return sTheme; }
-+ (NSArray<NSString *> *)excludedKeywords { return sExcluded ?: @[]; }
++ (BOOL)boolFor:(NSString *)key { return [sValues[key] boolValue]; }
++ (CGFloat)floatFor:(NSString *)key { return [sValues[key] doubleValue]; }
 
-+ (id)objectForKey:(NSString *)key {
-    return [NSUserDefaults.standardUserDefaults objectForKey:key];
++ (NSString *)stringFor:(NSString *)key {
+    id v = sValues[key];
+    return [v isKindOfClass:NSString.class] ? v : @"";
 }
+
++ (UIColor *)colorFor:(NSString *)key {
+    NSString *hex = [self stringFor:key];
+    if (!hex.length) return nil;
+    UIColor *c = sColorCache[key];
+    if (!c) {
+        c = LGColorFromHex(hex);
+        if (c) sColorCache[key] = c;
+    }
+    return c;
+}
+
++ (NSInteger)theme {
+    NSInteger t = [sValues[LGK_THEME] integerValue];
+    return (t < 0 || t > 5) ? 0 : t;
+}
+
++ (NSArray<NSString *> *)excludedKeywords { return sExcluded ?: @[]; }
 
 + (void)savePref:(id)value forKey:(NSString *)key notify:(BOOL)notify {
     [NSUserDefaults.standardUserDefaults setObject:value forKey:key];
@@ -108,15 +120,68 @@ static NSArray<NSString *> *sExcluded;
     [self notifyChanged];
 }
 
++ (NSArray<NSString *> *)themeKeys {
+    NSMutableArray *keys = [[self defaults].allKeys mutableCopy];
+    [keys removeObjectsInArray:@[LGK_ENABLED, LGK_EXCLUDE, LGK_FLOAT_POS, LGK_FLOAT_BUTTON, LGK_SHAKE]];
+    return keys;
+}
+
++ (NSString *)exportTheme {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSString *k in [self themeKeys]) out[[k stringByReplacingOccurrencesOfString:@"LGWA_" withString:@""]] = sValues[k];
+    NSData *json = [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];
+    return [@"LIQUIDWA1:" stringByAppendingString:[json base64EncodedStringWithOptions:0]];
+}
+
++ (BOOL)importTheme:(NSString *)code {
+    code = [code stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (![code hasPrefix:@"LIQUIDWA1:"]) return NO;
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:[code substringFromIndex:10] options:0];
+    NSDictionary *dict = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![dict isKindOfClass:NSDictionary.class]) return NO;
+    NSDictionary *defs = [self defaults];
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    for (NSString *k in [self themeKeys]) {
+        id v = dict[[k stringByReplacingOccurrencesOfString:@"LGWA_" withString:@""]];
+        BOOL okString = [v isKindOfClass:NSString.class] && [defs[k] isKindOfClass:NSString.class];
+        BOOL okNumber = [v isKindOfClass:NSNumber.class] && [defs[k] isKindOfClass:NSNumber.class];
+        if (okString || okNumber) [d setObject:v forKey:k];
+    }
+    [self reload];
+    [self notifyChanged];
+    return YES;
+}
+
 @end
 
-#pragma mark - Temas
+#pragma mark - Colores
 
-static UIColor *LGHex(uint32_t h, CGFloat a) {
-    return [UIColor colorWithRed:((h >> 16) & 0xFF) / 255.0
-                           green:((h >> 8) & 0xFF) / 255.0
-                            blue:(h & 0xFF) / 255.0
-                           alpha:a];
+UIColor *LGColorFromHex(NSString *hex) {
+    NSString *h = [[hex stringByReplacingOccurrencesOfString:@"#" withString:@""] uppercaseString];
+    if (h.length != 6) return nil;
+    unsigned int v = 0;
+    if (![[NSScanner scannerWithString:h] scanHexInt:&v]) return nil;
+    return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:1];
+}
+
+NSString *LGHexFromColor(UIColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 0;
+        [color getWhite:&w alpha:&a];
+        r = g = b = w;
+    }
+    int R = (int)lround(MIN(MAX(r, 0), 1) * 255), G = (int)lround(MIN(MAX(g, 0), 1) * 255), B = (int)lround(MIN(MAX(b, 0), 1) * 255);
+    return [NSString stringWithFormat:@"#%02X%02X%02X", R, G, B];
+}
+
+NSArray<NSString *> *LGPaletteHexes(void) {
+    return @[@"#FFFFFF", @"#34C759", @"#30D5C8", @"#64D2FF", @"#0A84FF", @"#5E5CE6",
+             @"#AF52DE", @"#FF2D55", @"#FF3B30", @"#FF9F0A", @"#FFD60A", @"#A2845E", @"#8E8E93", @"#000000"];
+}
+
+NSArray<NSString *> *LGThemeNames(void) {
+    return @[@"Verde", @"Océano", @"Morado", @"Neutro", @"Atardecer", @"Personalizado"];
 }
 
 static const uint32_t kTop[]        = {0xD4EEDC, 0xD9E8F8, 0xE9DDF7, 0xF2F2F7, 0xFCE1CC};
@@ -126,13 +191,34 @@ static const uint32_t kBottomDark[] = {0x03110A, 0x030A16, 0x0B0516, 0x000000, 0
 static const uint32_t kAccent[]     = {0x34C759, 0x0A84FF, 0xAF52DE, 0x8E8E93, 0xFF9F0A};
 static const uint32_t kAccent2[]    = {0x30D5C8, 0x64D2FF, 0xFF6FD8, 0xD1D1D6, 0xFF375F};
 
-NSArray<NSString *> *LGThemeNames(void) {
-    return @[@"Verde WhatsApp", @"Azul océano", @"Morado", @"Neutro", @"Atardecer"];
+static UIColor *LGRGB(uint32_t h) {
+    return [UIColor colorWithRed:((h >> 16) & 0xFF) / 255.0 green:((h >> 8) & 0xFF) / 255.0 blue:(h & 0xFF) / 255.0 alpha:1];
 }
 
-UIColor *LGAccentColor(void) { return LGHex(kAccent[LGPrefs.theme], 1); }
+static UIColor *LGDarken(UIColor *c, CGFloat factor) {
+    CGFloat h, s, b, a;
+    if ([c getHue:&h saturation:&s brightness:&b alpha:&a]) return [UIColor colorWithHue:h saturation:s brightness:b * factor alpha:a];
+    return c;
+}
 
-#pragma mark - Efectos
+NSArray<UIColor *> *LGThemeColors(NSInteger t, BOOL dark) {
+    if (t == 5) {
+        UIColor *top = LGC(LGK_BG_TOP) ?: LGRGB(kTop[0]);
+        UIColor *bottom = LGC(LGK_BG_BOTTOM) ?: LGRGB(kBottom[0]);
+        if (dark) return @[LGDarken(top, 0.30), LGDarken(bottom, 0.12), bottom, top];
+        return @[top, bottom, bottom, top];
+    }
+    if (t < 0 || t > 4) t = 0;
+    return @[LGRGB(dark ? kTopDark[t] : kTop[t]), LGRGB(dark ? kBottomDark[t] : kBottom[t]), LGRGB(kAccent[t]), LGRGB(kAccent2[t])];
+}
+
+UIColor *LGAccentColor(void) {
+    NSInteger t = LGPrefs.theme;
+    if (t == 5) return LGC(LGK_BG_BOTTOM) ?: LGRGB(kAccent[0]);
+    return LGRGB(kAccent[t]);
+}
+
+#pragma mark - Sistema
 
 BOOL LGSystemIsAtLeast26(void) {
     static BOOL r; static dispatch_once_t once;
@@ -147,24 +233,13 @@ BOOL LGNativeGlassAvailable(void) {
     return g && [g respondsToSelector:NSSelectorFromString(@"effectWithStyle:")];
 }
 
-UIVisualEffect *LGMakeEffect(void) {
-    if (LGPrefs.nativeGlass && LGNativeGlassAvailable()) {
-        // iOS 26: Liquid Glass real de Apple
-        Class g = NSClassFromString(@"UIGlassEffect");
-        NSInteger style = LGPrefs.clearGlass ? 1 : 0; // 0 = regular · 1 = clear
-        id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(g, NSSelectorFromString(@"effectWithStyle:"), style);
-        if ([effect respondsToSelector:NSSelectorFromString(@"setTintColor:")]) {
-            UIColor *tint = [LGAccentColor() colorWithAlphaComponent:0.10 + (1 - LGPrefs.transparency) * 0.12];
-            ((void (*)(id, SEL, id))objc_msgSend)(effect, NSSelectorFromString(@"setTintColor:"), tint);
-        }
-        if (effect) return effect;
-    }
-    // iOS 15–18: materiales de desenfoque del sistema
-    CGFloat t = LGPrefs.transparency;
-    UIBlurEffectStyle s = t > 0.66 ? UIBlurEffectStyleSystemUltraThinMaterial
-                        : t > 0.33 ? UIBlurEffectStyleSystemThinMaterial
-                                   : UIBlurEffectStyleSystemMaterial;
-    return [UIBlurEffect effectWithStyle:s];
+static UIVisualEffect *LGMakeGlassEffect(UIColor *tint) {
+    Class g = NSClassFromString(@"UIGlassEffect");
+    NSInteger style = LGB(LGK_CLEAR) ? 1 : 0; // 0 = regular · 1 = claro
+    id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(g, NSSelectorFromString(@"effectWithStyle:"), style);
+    SEL setTint = NSSelectorFromString(@"setTintColor:");
+    if (tint && [effect respondsToSelector:setTint]) ((void (*)(id, SEL, id))objc_msgSend)(effect, setTint, tint);
+    return effect;
 }
 
 static void LGApplyCornerConfiguration(UIView *v, CGFloat r, BOOL capsule) {
@@ -184,20 +259,6 @@ static void LGApplyCornerConfiguration(UIView *v, CGFloat r, BOOL capsule) {
         conf = ((id (*)(id, SEL, id))objc_msgSend)(cc, uniformSel, radius);
     }
     if (conf) ((void (*)(id, SEL, id))objc_msgSend)(v, setter, conf);
-}
-
-UIColor *LGGroupedCellColor(void) {
-    static UIColor *cached; static NSUInteger ver;
-    if (!cached || ver != LGPrefs.version) {
-        ver = LGPrefs.version;
-        CGFloat a = 0.30 + (1 - LGPrefs.transparency) * 0.50;
-        cached = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
-            return tc.userInterfaceStyle == UIUserInterfaceStyleDark
-                ? [UIColor colorWithWhite:0.12 alpha:a]
-                : [UIColor colorWithWhite:1.0 alpha:a];
-        }];
-    }
-    return cached;
 }
 
 #pragma mark - Jerarquía
@@ -248,7 +309,7 @@ static BOOL LGComputeExcluded(UIView *v) {
     static NSArray *builtin;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        builtin = @[@"Bubble", @"Keyboard", @"Emoji", @"Sticker", @"Camera", @"Composer", @"Alert"];
+        builtin = @[@"Keyboard", @"Emoji", @"Sticker", @"Camera", @"Alert"];
     });
     for (NSArray *list in @[builtin, LGPrefs.excludedKeywords]) {
         for (NSString *kw in list) {
@@ -271,10 +332,13 @@ BOOL LGIsExcluded(UIView *v) {
 
 #pragma mark - LGGlassView
 
+static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+
 @implementation LGGlassView {
-    UIVisualEffectView *_fx;
-    UIView *_tint;
-    CAGradientLayer *_sheen;
+    UIVisualEffectView *_blur;   // desenfoque extra (debajo)
+    UIVisualEffectView *_fx;     // vidrio
+    UIView *_tint;               // opacidad / color
+    CAGradientLayer *_sheen;     // brillo
     NSUInteger _ver;
     CGFloat _lastRadius;
 }
@@ -285,7 +349,11 @@ BOOL LGIsExcluded(UIView *v) {
         self.clipsToBounds = YES;
         self.backgroundColor = UIColor.clearColor;
         self.layer.cornerCurve = kCACornerCurveContinuous;
+        _cornerMask = kAllCorners;
         _lastRadius = -1;
+
+        _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+        [self addSubview:_blur];
 
         _fx = [[UIVisualEffectView alloc] initWithEffect:nil];
         _fx.clipsToBounds = YES;
@@ -306,43 +374,66 @@ BOOL LGIsExcluded(UIView *v) {
     return self;
 }
 
-- (void)setCapsule:(BOOL)capsule {
-    if (_capsule == capsule) return;
-    _capsule = capsule;
-    [self setNeedsLayout];
-}
+- (void)setCapsule:(BOOL)v { if (_capsule != v) { _capsule = v; _lastRadius = -1; [self setNeedsLayout]; } }
+- (void)setSquare:(BOOL)v { if (_square != v) { _square = v; _lastRadius = -1; [self setNeedsLayout]; } }
+- (void)setFixedRadius:(CGFloat)v { if (_fixedRadius != v) { _fixedRadius = v; _lastRadius = -1; [self setNeedsLayout]; } }
+- (void)setCornerMask:(CACornerMask)v { if (_cornerMask != v) { _cornerMask = v; _lastRadius = -1; [self setNeedsLayout]; } }
+- (void)setHighlighted:(BOOL)v { if (_highlighted != v) { _highlighted = v; [self refresh]; } }
 
-- (void)setHighlighted:(BOOL)highlighted {
-    if (_highlighted == highlighted) return;
-    _highlighted = highlighted;
+- (void)setTintOverride:(UIColor *)c {
+    if (c == _tintOverride || [c isEqual:_tintOverride]) return;
+    _tintOverride = c;
     [self refresh];
 }
 
 - (CGFloat)currentRadius {
     CGFloat h = self.bounds.size.height;
     if (self.capsule) return h / 2;
-    CGFloat r = self.fixedRadius > 0 ? self.fixedRadius : LGPrefs.radius;
+    if (self.square && self.cornerMask == kAllCorners) return 0;
+    CGFloat r = self.fixedRadius > 0 ? self.fixedRadius : LGF(LGK_RADIUS);
     return MIN(r, h / 2);
 }
 
 - (void)refresh {
     _ver = LGPrefs.version;
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    BOOL native = LGPrefs.nativeGlass && LGNativeGlassAvailable();
-    CGFloat t = LGPrefs.transparency;
+    BOOL native = LGB(LGK_NATIVE) && LGNativeGlassAvailable();
+    CGFloat opacity = LGF(LGK_OPACITY);
+    CGFloat blur = LGF(LGK_BLUR);
+    UIColor *color = self.tintOverride ?: LGC(LGK_TINT);
 
-    _fx.effect = LGMakeEffect();
+    if (native) {
+        UIColor *glassTint = color ? [color colorWithAlphaComponent:0.25 + opacity * 0.5] : nil;
+        _fx.effect = LGMakeGlassEffect(glassTint);
+        _fx.alpha = 1;
+        _blur.hidden = blur < 0.01;
+        _blur.alpha = blur;
+    } else {
+        _fx.effect = [UIBlurEffect effectWithStyle:blur > 0.6 ? UIBlurEffectStyleSystemThinMaterial
+                                                              : UIBlurEffectStyleSystemUltraThinMaterial];
+        _fx.alpha = 0.35 + 0.65 * blur;
+        _blur.hidden = YES;
+    }
 
-    CGFloat base = native ? 0.30 : 0.55;
-    CGFloat a = (1.0 - t) * base + (self.highlighted ? 0.18 : 0);
-    _tint.backgroundColor = dark ? [UIColor colorWithWhite:0.06 alpha:a] : [UIColor colorWithWhite:1 alpha:a];
+    // Sin color por defecto: la capa solo aparece si subes la opacidad o eliges un color
+    CGFloat a;
+    UIColor *base;
+    if (color) {
+        base = color;
+        a = native ? opacity * 0.45 : 0.18 + opacity * 0.6;
+    } else {
+        base = dark ? UIColor.blackColor : UIColor.whiteColor;
+        a = opacity * 0.85;
+    }
+    if (self.highlighted) a = MIN(a + 0.15, 1);
+    _tint.backgroundColor = [base colorWithAlphaComponent:a];
+    if (self.highlighted && !color) _tint.backgroundColor = [UIColor colorWithWhite:dark ? 1 : 0.5 alpha:MAX(a, 0.15)];
 
-    _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:dark ? 0.10 : 0.32].CGColor,
+    _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:dark ? 0.10 : 0.30].CGColor,
                       (id)[UIColor colorWithWhite:1 alpha:0].CGColor,
                       (id)[UIColor colorWithWhite:1 alpha:dark ? 0.04 : 0.12].CGColor];
-    _sheen.hidden = !LGPrefs.borders;
-
-    self.layer.borderWidth = LGPrefs.borders ? 0.75 : 0;
+    _sheen.hidden = !LGB(LGK_BORDERS);
+    self.layer.borderWidth = LGB(LGK_BORDERS) ? 0.75 : 0;
     self.layer.borderColor = [UIColor colorWithWhite:1 alpha:dark ? 0.16 : 0.55].CGColor;
     _lastRadius = -1;
 }
@@ -353,15 +444,20 @@ BOOL LGIsExcluded(UIView *v) {
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fx.frame = self.bounds;
-    _tint.frame = self.bounds;
-    _sheen.frame = self.bounds;
+    CGRect b = self.bounds;
+    _blur.frame = b;
+    _fx.frame = b;
+    _tint.frame = b;
+    _sheen.frame = b;
     CGFloat r = [self currentRadius];
     if (r != _lastRadius) {
         _lastRadius = r;
-        self.layer.cornerRadius = r;
-        _fx.layer.cornerRadius = r;
-        LGApplyCornerConfiguration(_fx, r, self.capsule);
+        CACornerMask mask = self.capsule ? kAllCorners : self.cornerMask;
+        for (CALayer *l in @[self.layer, _fx.layer]) {
+            l.cornerRadius = r;
+            l.maskedCorners = mask;
+        }
+        if (mask == kAllCorners) LGApplyCornerConfiguration(_fx, r, self.capsule);
     }
     [CATransaction commit];
 }
@@ -378,6 +474,7 @@ BOOL LGIsExcluded(UIView *v) {
 
 @implementation LGCardBackgroundView {
     LGGlassView *_glass;
+    NSUInteger _ver;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -404,9 +501,21 @@ BOOL LGIsExcluded(UIView *v) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat sp = LGPrefs.spacing;
-    _glass.frame = self.capsule ? self.bounds : CGRectInset(self.bounds, 8 + sp, sp / 2.0);
+    CGFloat sp = LGF(LGK_SPACING);
+    CGRect r = self.capsule ? self.bounds : CGRectInset(self.bounds, 8 + sp, sp / 2.0);
+    _glass.frame = r;
     [_glass setNeedsLayout];
+
+    // Sombra suave fuera del vidrio
+    BOOL shadow = LGB(LGK_SHADOW) && !self.capsule && !self.highlighted;
+    self.layer.shadowOpacity = shadow ? 0.12 : 0;
+    if (shadow) {
+        CGFloat rad = MIN(LGF(LGK_RADIUS), r.size.height / 2);
+        self.layer.shadowColor = UIColor.blackColor.CGColor;
+        self.layer.shadowRadius = 10;
+        self.layer.shadowOffset = CGSizeMake(0, 4);
+        self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:rad].CGPath;
+    }
 }
 
 @end
@@ -429,6 +538,7 @@ BOOL LGIsExcluded(UIView *v) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.userInteractionEnabled = NO;
+        self.clipsToBounds = YES;
         _base = [CAGradientLayer layer];
         _base.startPoint = CGPointMake(0.5, 0);
         _base.endPoint = CGPointMake(0.5, 1);
@@ -444,16 +554,46 @@ BOOL LGIsExcluded(UIView *v) {
 
 - (void)refresh {
     _ver = LGPrefs.version;
-    NSInteger t = LGPrefs.theme;
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSArray<UIColor *> *c = LGThemeColors(LGPrefs.theme, dark);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _base.colors = @[(id)LGHex(dark ? kTopDark[t] : kTop[t], 1).CGColor,
-                     (id)LGHex(dark ? kBottomDark[t] : kBottom[t], 1).CGColor];
+    _base.colors = @[(id)c[0].CGColor, (id)c[1].CGColor];
     CGFloat a = dark ? 0.35 : 0.55;
-    _blob1.colors = @[(id)LGHex(kAccent[t], a).CGColor, (id)LGHex(kAccent[t], 0).CGColor];
-    _blob2.colors = @[(id)LGHex(kAccent2[t], a * 0.9).CGColor, (id)LGHex(kAccent2[t], 0).CGColor];
+    _blob1.colors = @[(id)[c[2] colorWithAlphaComponent:a].CGColor, (id)[c[2] colorWithAlphaComponent:0].CGColor];
+    _blob2.colors = @[(id)[c[3] colorWithAlphaComponent:a * 0.9].CGColor, (id)[c[3] colorWithAlphaComponent:0].CGColor];
     [CATransaction commit];
+    [self updateAnimation];
+}
+
+- (void)updateAnimation {
+    BOOL anim = LGB(LGK_ANIMATED) && self.window != nil;
+    if (!anim) {
+        [_blob1 removeAnimationForKey:@"lg"];
+        [_blob2 removeAnimationForKey:@"lg"];
+        return;
+    }
+    if ([_blob1 animationForKey:@"lg"]) return;
+    CGFloat w = MAX(self.bounds.size.width, 300), h = MAX(self.bounds.size.height, 500);
+    NSArray *moves = @[[NSValue valueWithCATransform3D:CATransform3DScale(CATransform3DMakeTranslation(w * 0.30, h * 0.15, 0), 1.15, 1.15, 1)],
+                       [NSValue valueWithCATransform3D:CATransform3DScale(CATransform3DMakeTranslation(-w * 0.30, -h * 0.20, 0), 0.9, 0.9, 1)]];
+    NSArray *blobs = @[_blob1, _blob2];
+    for (NSUInteger i = 0; i < 2; i++) {
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform"];
+        a.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+        a.toValue = moves[i];
+        a.duration = i == 0 ? 9 : 12;
+        a.autoreverses = YES;
+        a.repeatCount = HUGE_VALF;
+        a.removedOnCompletion = NO;
+        a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [blobs[i] addAnimation:a forKey:@"lg"];
+    }
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self updateAnimation];
 }
 
 - (void)layoutSubviews {

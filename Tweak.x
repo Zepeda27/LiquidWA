@@ -1,9 +1,9 @@
-// LiquidWA — Liquid Glass para WhatsApp
+// LiquidWA 2.0 — Liquid Glass para WhatsApp
 // Por AZA
 //
-// Estrategia: en vez de depender de clases internas de WhatsApp (que cambian
-// en cada versión), se modifican los componentes de UIKit que WhatsApp usa:
-// listas, celdas, barras de navegación/pestañas y buscador.
+// No depende de clases internas de WhatsApp (cambian en cada versión):
+// modifica los componentes de UIKit que usa la app — listas, celdas,
+// burbujas del chat, barra de escribir, barras y buscador.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -12,10 +12,15 @@
 
 #define LGRetain OBJC_ASSOCIATION_RETAIN_NONATOMIC
 
-static char kLGListStyledKey, kLGOrigBgKey, kLGOrigSepKey, kLGInsetKey,
-            kLGTabGlassKey, kLGGestureKey, kLGSearchGlassKey, kLGSearchBarKey, kLGBarVerKey;
+static char kLGListStyledKey, kLGOrigBgKey, kLGOrigSepKey, kLGInsetKey, kLGTabGlassKey,
+            kLGGestureKey, kLGSearchGlassKey, kLGSearchBarKey, kLGBarVerKey,
+            kLGBubbleGlassKey, kLGBubbleViewKey, kLGOrigAlphaKey, kLGSetAlphaKey,
+            kLGOrigBubbleBgKey, kLGSetBubbleBgKey, kLGComposerKey, kLGComposerTimeKey,
+            kLGComposerGlassKey, kLGHiddenByUsKey, kLGGroupedGlassKey;
 
-#pragma mark - Utilidades de color
+static BOOL sSettingsVisible;
+
+#pragma mark - Utilidades
 
 static BOOL LGColorIsOpaque(UIColor *c) {
     return c && CGColorGetAlpha(c.CGColor) > 0.9;
@@ -36,27 +41,57 @@ static void LGClearIfNeutral(UIView *v) {
     if (LGColorIsOpaque(c) && LGColorIsNeutral(c)) v.backgroundColor = UIColor.clearColor;
 }
 
-#pragma mark - Listas (fondo degradado)
+static BOOL LGViewHasText(UIView *v, int depth) {
+    for (UIView *s in v.subviews) {
+        if ([s isKindOfClass:UILabel.class] || [s isKindOfClass:UITextView.class]) return YES;
+        if (depth < 4 && LGViewHasText(s, depth + 1)) return YES;
+    }
+    return NO;
+}
+
+static BOOL LGViewHasTextView(UIView *v, int depth) {
+    for (UIView *s in v.subviews) {
+        if ([s isKindOfClass:UITextView.class]) return YES;
+        if (depth < 6 && LGViewHasTextView(s, depth + 1)) return YES;
+    }
+    return NO;
+}
+
+#pragma mark - Listas
+
+static BOOL LGIsHorizontalCollection(UIScrollView *sv) {
+    if (![sv isKindOfClass:UICollectionView.class]) return NO;
+    UICollectionViewLayout *l = ((UICollectionView *)sv).collectionViewLayout;
+    return [l isKindOfClass:UICollectionViewFlowLayout.class] &&
+           ((UICollectionViewFlowLayout *)l).scrollDirection == UICollectionViewScrollDirectionHorizontal;
+}
 
 static BOOL LGIsVerticalList(UIScrollView *sv) {
     CGSize s = sv.bounds.size;
     if (s.width < 200 || s.height < 200) return NO;
     CGAffineTransform t = sv.transform;
-    if (t.a < 0 || t.d < 0) return NO; // listas invertidas = conversación
-    if ([sv isKindOfClass:UICollectionView.class]) {
-        UICollectionViewLayout *l = ((UICollectionView *)sv).collectionViewLayout;
-        if ([l isKindOfClass:UICollectionViewFlowLayout.class] &&
-            ((UICollectionViewFlowLayout *)l).scrollDirection == UICollectionViewScrollDirectionHorizontal) return NO;
-    }
-    return YES;
+    if (t.a < 0 || t.d < 0) return NO;
+    return !LGIsHorizontalCollection(sv);
 }
 
 static BOOL LGListIsStyled(UIScrollView *sv) {
     return objc_getAssociatedObject(sv, &kLGListStyledKey) != nil;
 }
 
+// Lista de mensajes: transparente (sobre el fondo del chat) o invertida
+static BOOL LGIsChatList(UIScrollView *sv) {
+    if (!LGB(LGK_ENABLED) || !sv.window) return NO;
+    CGSize s = sv.bounds.size;
+    if (s.width < 250 || s.height < 250) return NO;
+    if (LGListIsStyled(sv) || LGIsHorizontalCollection(sv)) return NO;
+    CGAffineTransform t = sv.transform;
+    BOOL flipped = t.a < 0 || t.d < 0;
+    if (!flipped && LGColorIsOpaque(sv.backgroundColor)) return NO;
+    return !LGIsExcluded(sv);
+}
+
 static void LGStyleSeparators(UITableView *tv) {
-    BOOL hide = LGPrefs.enabled && LGPrefs.cards && tv.style == UITableViewStylePlain;
+    BOOL hide = LGB(LGK_ENABLED) && LGB(LGK_CARDS) && tv.style == UITableViewStylePlain;
     NSNumber *orig = objc_getAssociatedObject(tv, &kLGOrigSepKey);
     if (hide && !orig) {
         if (!LGIsVerticalList(tv) || LGIsExcluded(tv)) return;
@@ -69,8 +104,103 @@ static void LGStyleSeparators(UITableView *tv) {
     }
 }
 
+#pragma mark - Barra de escribir del chat
+
+static void LGUnstyleComposer(UIView *bar) {
+    LGGlassView *g = objc_getAssociatedObject(bar, &kLGComposerGlassKey);
+    if (!g) return;
+    [g removeFromSuperview];
+    objc_setAssociatedObject(bar, &kLGComposerGlassKey, nil, LGRetain);
+    for (UIView *s in bar.subviews) {
+        if (objc_getAssociatedObject(s, &kLGHiddenByUsKey)) {
+            s.alpha = 1;
+            objc_setAssociatedObject(s, &kLGHiddenByUsKey, nil, LGRetain);
+        }
+    }
+}
+
+static void LGStyleComposer(UIView *bar) {
+    if (!(LGB(LGK_ENABLED) && LGB(LGK_CHAT_COMPOSER))) { LGUnstyleComposer(bar); return; }
+    CGSize bs = bar.bounds.size;
+    for (UIView *s in bar.subviews) {
+        if (objc_getAssociatedObject(s, &kLGHiddenByUsKey) || [s isKindOfClass:LGGlassView.class]) continue;
+        BOOL full = s.bounds.size.width >= bs.width - 2 && s.bounds.size.height >= bs.height * 0.6;
+        if (!full) continue;
+        BOOL isBg = [s isKindOfClass:UIVisualEffectView.class] ||
+                    [NSStringFromClass(s.class) containsString:@"Background"] ||
+                    (LGColorIsOpaque(s.backgroundColor) && s.subviews.count == 0);
+        if (isBg) {
+            s.alpha = 0;
+            objc_setAssociatedObject(s, &kLGHiddenByUsKey, @YES, LGRetain);
+        }
+    }
+    LGClearIfNeutral(bar);
+    LGGlassView *g = objc_getAssociatedObject(bar, &kLGComposerGlassKey);
+    if (!g) {
+        g = [[LGGlassView alloc] initWithFrame:CGRectInset(bar.bounds, 8, 4)];
+        g.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        objc_setAssociatedObject(bar, &kLGComposerGlassKey, g, LGRetain);
+    }
+    if (g.superview != bar) [bar insertSubview:g atIndex:0];
+    g.fixedRadius = MIN(LGF(LGK_RADIUS), 26);
+}
+
+// Vista ancha, en la parte baja, que contiene un UITextView = barra de escribir
+static UIView *LGFindComposerIn(UIView *root, UIScrollView *list) {
+    CGFloat W = root.bounds.size.width, H = root.bounds.size.height;
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:root.subviews];
+    NSMutableArray<UIView *> *next = [NSMutableArray array];
+    for (int depth = 0; depth < 4 && queue.count; depth++) {
+        for (UIView *s in queue) {
+            if (s.hidden || s == list || s.alpha < 0.05) continue;
+            if ([list isDescendantOfView:s]) { [next addObjectsFromArray:s.subviews]; continue; }
+            CGRect f = [s convertRect:s.bounds toView:root];
+            if (f.size.width >= W * 0.9 && f.size.height >= 36 && f.size.height <= 220 &&
+                f.origin.y > H * 0.35 && LGViewHasTextView(s, 0)) return s;
+            [next addObjectsFromArray:s.subviews];
+        }
+        queue = next;
+        next = [NSMutableArray array];
+    }
+    return nil;
+}
+
+static void LGStyleChatChrome(UIScrollView *list) {
+    UIViewController *vc = LGViewControllerForView(list);
+    if (!vc) return;
+    LGWeakBox *box = objc_getAssociatedObject(vc, &kLGComposerKey);
+    UIView *bar = box.obj;
+    if (bar && bar.window) {
+        NSNumber *ver = objc_getAssociatedObject(bar, &kLGBarVerKey);
+        if (ver.unsignedIntegerValue != LGPrefs.version) {
+            objc_setAssociatedObject(bar, &kLGBarVerKey, @(LGPrefs.version), LGRetain);
+            LGStyleComposer(bar);
+        }
+        return;
+    }
+    // Buscar como mucho una vez por segundo (layoutSubviews se llama al hacer scroll)
+    NSNumber *last = objc_getAssociatedObject(vc, &kLGComposerTimeKey);
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (last && now - last.doubleValue < 1.0) return;
+    objc_setAssociatedObject(vc, &kLGComposerTimeKey, @(now), LGRetain);
+
+    UIView *found = LGFindComposerIn(vc.view, list);
+    if (!found && vc.isFirstResponder) {
+        UIView *acc = vc.inputAccessoryView;
+        if (acc && LGViewHasTextView(acc, 0)) found = acc;
+    }
+    if (!found) return;
+    if (!box) {
+        box = [LGWeakBox new];
+        objc_setAssociatedObject(vc, &kLGComposerKey, box, LGRetain);
+    }
+    box.obj = found;
+    objc_setAssociatedObject(found, &kLGBarVerKey, @(LGPrefs.version), LGRetain);
+    LGStyleComposer(found);
+}
+
 static void LGStyleList(UIScrollView *sv) {
-    BOOL on = LGPrefs.enabled && LGPrefs.gradient;
+    BOOL on = LGB(LGK_ENABLED) && LGB(LGK_GRADIENT);
     BOOL styled = LGListIsStyled(sv);
 
     if (!on && styled) {
@@ -78,8 +208,8 @@ static void LGStyleList(UIScrollView *sv) {
         if ([[(id)sv backgroundView] isKindOfClass:LGBackdropView.class]) [(id)sv setBackgroundView:nil];
         sv.backgroundColor = objc_getAssociatedObject(sv, &kLGOrigBgKey);
     } else if (on && !styled && sv.window &&
-               LGColorIsOpaque(sv.backgroundColor) &&      // las transparentes (chat sobre fondo) se respetan
-               [(id)sv backgroundView] == nil &&            // la app no usa ya su propio fondo
+               LGColorIsOpaque(sv.backgroundColor) &&
+               [(id)sv backgroundView] == nil &&
                LGIsVerticalList(sv) && !LGIsExcluded(sv)) {
         objc_setAssociatedObject(sv, &kLGOrigBgKey, sv.backgroundColor, LGRetain);
         objc_setAssociatedObject(sv, &kLGListStyledKey, @YES, LGRetain);
@@ -88,6 +218,7 @@ static void LGStyleList(UIScrollView *sv) {
     }
 
     if ([sv isKindOfClass:UITableView.class]) LGStyleSeparators((UITableView *)sv);
+    if (LGIsChatList(sv)) LGStyleChatChrome(sv);
 }
 
 static UIColor *LGFilterListBackground(UIScrollView *sv, UIColor *c) {
@@ -98,7 +229,133 @@ static UIColor *LGFilterListBackground(UIScrollView *sv, UIColor *c) {
     return c;
 }
 
-#pragma mark - Celdas (tarjetas y cápsulas)
+#pragma mark - Burbujas del chat
+
+static void LGFindBubbleIn(UIView *v, UIView *content, CGFloat cw, int depth, UIView **best, CGFloat *bestArea) {
+    for (UIView *s in v.subviews) {
+        if (s.hidden || [s isKindOfClass:LGGlassView.class]) continue;
+        CGRect f = [s convertRect:s.bounds toView:content];
+        if (f.size.width >= 36 && f.size.width <= cw * 0.93 && f.size.height >= 24) {
+            BOOL cand = NO;
+            NSString *cn = NSStringFromClass(s.class);
+            if ([cn rangeOfString:@"Bubble" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                cand = YES;
+            } else if ([s isKindOfClass:UIImageView.class]) {
+                UIImage *im = ((UIImageView *)s).image;   // imagen estirable = fondo de burbuja
+                cand = im && !UIEdgeInsetsEqualToEdgeInsets(im.capInsets, UIEdgeInsetsZero);
+            } else if (s.layer.cornerRadius >= 6 && s.backgroundColor && CGColorGetAlpha(s.backgroundColor.CGColor) > 0.5) {
+                cand = YES;
+            }
+            CGFloat area = f.size.width * f.size.height;
+            if (cand && area > *bestArea) { *best = s; *bestArea = area; }
+        }
+        if (depth < 5) LGFindBubbleIn(s, content, cw, depth + 1, best, bestArea);
+    }
+}
+
+static void LGRestoreBubble(UIView *bubble) {
+    NSNumber *a = objc_getAssociatedObject(bubble, &kLGOrigAlphaKey);
+    if (a) bubble.alpha = a.doubleValue;
+    UIColor *bg = objc_getAssociatedObject(bubble, &kLGOrigBubbleBgKey);
+    if (bg) bubble.backgroundColor = bg;
+    objc_setAssociatedObject(bubble, &kLGOrigAlphaKey, nil, LGRetain);
+    objc_setAssociatedObject(bubble, &kLGSetAlphaKey, nil, LGRetain);
+    objc_setAssociatedObject(bubble, &kLGOrigBubbleBgKey, nil, LGRetain);
+    objc_setAssociatedObject(bubble, &kLGSetBubbleBgKey, nil, LGRetain);
+}
+
+static void LGClearBubbleCell(UIView *cell) {
+    LGGlassView *g = objc_getAssociatedObject(cell, &kLGBubbleGlassKey);
+    if (g) {
+        [g removeFromSuperview];
+        objc_setAssociatedObject(cell, &kLGBubbleGlassKey, nil, LGRetain);
+    }
+    LGWeakBox *box = objc_getAssociatedObject(cell, &kLGBubbleViewKey);
+    if (box.obj) LGRestoreBubble(box.obj);
+    box.obj = nil;
+    UIView *content = [(id)cell contentView];
+    if (!CATransform3DIsIdentity(content.layer.sublayerTransform)) content.layer.sublayerTransform = CATransform3DIdentity;
+}
+
+// Baja la intensidad del color original de la burbuja, sin tocar el texto
+static void LGFadeBubble(UIView *bubble, CGFloat keep) {
+    if ([bubble isKindOfClass:UIImageView.class] && !LGViewHasText(bubble, 0)) {
+        NSNumber *set = objc_getAssociatedObject(bubble, &kLGSetAlphaKey);
+        NSNumber *orig = objc_getAssociatedObject(bubble, &kLGOrigAlphaKey);
+        if (!orig || !set || fabs(set.doubleValue - bubble.alpha) > 0.01) {
+            orig = @(bubble.alpha);   // WhatsApp lo cambió: nuevo valor original
+            objc_setAssociatedObject(bubble, &kLGOrigAlphaKey, orig, LGRetain);
+        }
+        CGFloat target = orig.doubleValue * keep;
+        if (fabs(bubble.alpha - target) > 0.01) bubble.alpha = target;
+        objc_setAssociatedObject(bubble, &kLGSetAlphaKey, @(bubble.alpha), LGRetain);
+    } else if (bubble.backgroundColor && CGColorGetAlpha(bubble.backgroundColor.CGColor) > 0.01) {
+        UIColor *set = objc_getAssociatedObject(bubble, &kLGSetBubbleBgKey);
+        UIColor *orig = objc_getAssociatedObject(bubble, &kLGOrigBubbleBgKey);
+        if (!orig || !set || ![set isEqual:bubble.backgroundColor]) {
+            orig = bubble.backgroundColor;
+            objc_setAssociatedObject(bubble, &kLGOrigBubbleBgKey, orig, LGRetain);
+        }
+        UIColor *target = [orig colorWithAlphaComponent:CGColorGetAlpha(orig.CGColor) * keep];
+        bubble.backgroundColor = target;
+        objc_setAssociatedObject(bubble, &kLGSetBubbleBgKey, bubble.backgroundColor, LGRetain);
+    }
+}
+
+static void LGStyleBubbleCell(UIView *cell) {
+    if (!LGB(LGK_CHAT_BUBBLES)) { LGClearBubbleCell(cell); return; }
+    UIView *content = [(id)cell contentView];
+    CGFloat cw = content.bounds.size.width;
+
+    LGWeakBox *box = objc_getAssociatedObject(cell, &kLGBubbleViewKey);
+    UIView *bubble = box.obj;
+    if (bubble && (![bubble isDescendantOfView:content] || bubble.hidden ||
+                   bubble.bounds.size.width > cw * 0.93 || bubble.bounds.size.height < 24)) {
+        LGRestoreBubble(bubble);
+        bubble = nil;
+    }
+    if (!bubble) {
+        CGFloat area = 0;
+        LGFindBubbleIn(content, content, cw, 0, &bubble, &area);
+    }
+    if (!bubble) { LGClearBubbleCell(cell); return; }
+    if (!box) {
+        box = [LGWeakBox new];
+        objc_setAssociatedObject(cell, &kLGBubbleViewKey, box, LGRetain);
+    }
+    box.obj = bubble;
+
+    CGRect bf = [bubble convertRect:bubble.bounds toView:content];
+    BOOL mine = CGRectGetMidX(bf) > cw / 2;
+
+    // Vidrio detrás de la burbuja
+    LGGlassView *g = objc_getAssociatedObject(cell, &kLGBubbleGlassKey);
+    if (!g) {
+        g = [LGGlassView new];
+        objc_setAssociatedObject(cell, &kLGBubbleGlassKey, g, LGRetain);
+    }
+    UIView *parent = bubble.superview;
+    if (g.superview != parent ||
+        [parent.subviews indexOfObject:g] > [parent.subviews indexOfObject:bubble]) {
+        [parent insertSubview:g belowSubview:bubble];
+    }
+    g.frame = bubble.frame;
+    g.fixedRadius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
+    g.tintOverride = LGC(mine ? LGK_MY_BUBBLE : LGK_OTHER_BUBBLE);
+
+    LGFadeBubble(bubble, LGF(LGK_BUBBLE_KEEP));
+
+    // Tamaño de la burbuja (se ancla a su lado para no salirse de la pantalla)
+    CGFloat s = LGF(LGK_BUBBLE_SCALE);
+    CATransform3D tr = CATransform3DIdentity;
+    if (fabs(s - 1) > 0.005) {
+        CGFloat tx = (mine ? 1 : -1) * (cw / 2) * (1 - s);
+        tr = CATransform3DMakeAffineTransform(CGAffineTransformMake(s, 0, 0, s, tx, 0));
+    }
+    if (!CATransform3DEqualToTransform(content.layer.sublayerTransform, tr)) content.layer.sublayerTransform = tr;
+}
+
+#pragma mark - Celdas (tarjetas, cápsulas y ajustes)
 
 typedef NS_ENUM(NSInteger, LGCellKind) { LGCellNone, LGCellCard, LGCellChip, LGCellGrouped };
 
@@ -117,41 +374,84 @@ static LGCellKind LGKindForCell(UIView *cell, UIScrollView *list) {
 
     if ([list isKindOfClass:UITableView.class]) {
         if (((UITableView *)list).style != UITableViewStylePlain)
-            return (LGListIsStyled(list) && LGPrefs.groupedGlass) ? LGCellGrouped : LGCellNone;
-        if (LGPrefs.cards && opaqueList && LGIsVerticalList(list) &&
+            return (LGListIsStyled(list) && LGB(LGK_GROUPED)) ? LGCellGrouped : LGCellNone;
+        if (LGB(LGK_CARDS) && opaqueList && LGIsVerticalList(list) &&
             cs.height >= 40 && cs.height <= 160 && cs.width >= ls.width * 0.85) return LGCellCard;
         return LGCellNone;
     }
 
-    // UICollectionView: filtros horizontales tipo "Todos · No leídos · Grupos"
-    if (LGPrefs.chips && ls.height <= 90 && cs.height >= 22 && cs.height <= 52 &&
+    if (LGB(LGK_CHIPS) && ls.height <= 90 && cs.height >= 22 && cs.height <= 52 &&
         cs.width <= 240 && ls.width > cs.width * 1.5) return LGCellChip;
 
-    if (LGPrefs.cards && opaqueList && LGIsVerticalList(list) &&
+    if (LGB(LGK_CARDS) && opaqueList && LGIsVerticalList(list) &&
         cs.height >= 44 && cs.height <= 160 && cs.width >= ls.width * 0.85) return LGCellCard;
     return LGCellNone;
 }
 
+static CACornerMask LGGroupedCorners(UIView *cell) {
+    UITableView *tv = (UITableView *)LGListForCell(cell);
+    if (![tv isKindOfClass:UITableView.class]) return 0;
+    NSIndexPath *ip = [tv indexPathForCell:(UITableViewCell *)cell];
+    if (!ip) return 0;
+    NSInteger rows = [tv numberOfRowsInSection:ip.section];
+    CACornerMask m = 0;
+    if (ip.row == 0) m |= kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    if (ip.row == rows - 1) m |= kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    return m;
+}
+
+static void LGUnstyleGroupedCell(UIView *cellView) {
+    id cell = cellView;
+    if (!objc_getAssociatedObject(cell, &kLGGroupedGlassKey)) return;
+    objc_setAssociatedObject(cell, &kLGGroupedGlassKey, nil, LGRetain);
+    if ([cell respondsToSelector:@selector(backgroundConfiguration)] && [cell backgroundConfiguration] &&
+        [[cell backgroundConfiguration].customView isKindOfClass:LGGlassView.class]) {
+        UIBackgroundConfiguration *bc = [[cell backgroundConfiguration] copy];
+        bc.customView = nil;
+        bc.backgroundColor = nil;
+        [cell setBackgroundConfiguration:bc];
+    }
+    if ([[cell backgroundView] isKindOfClass:LGGlassView.class]) [cell setBackgroundView:nil];
+}
+
 static void LGStyleGroupedCell(UIView *cellView) {
     id cell = cellView;
-    UIColor *glass = LGGroupedCellColor();
+    LGGlassView *g = objc_getAssociatedObject(cell, &kLGGroupedGlassKey);
+    if (!g) {
+        g = [LGGlassView new];
+        g.square = YES;
+        objc_setAssociatedObject(cell, &kLGGroupedGlassKey, g, LGRetain);
+    }
+    CACornerMask m = LGGroupedCorners(cellView);
+    g.square = (m == 0);
+    if (m) g.cornerMask = m;
+
     if ([cell respondsToSelector:@selector(backgroundConfiguration)] && [cell backgroundConfiguration]) {
         UIBackgroundConfiguration *bc = [cell backgroundConfiguration];
-        if (bc.backgroundColor != glass) {
+        if (bc.customView != g) {
             bc = [bc copy];
-            bc.backgroundColor = glass;
+            bc.customView = g;
+            bc.backgroundColor = UIColor.clearColor;
             [cell setBackgroundConfiguration:bc];
         }
-    } else if (cellView.backgroundColor != glass) {
-        cellView.backgroundColor = glass;
+    } else if ([cell backgroundView] != g) {
+        [cell setBackgroundView:g];
+        cellView.backgroundColor = UIColor.clearColor;
     }
 }
 
 static void LGStyleCell(UIView *cellView) {
     id cell = cellView;
-    BOOL ours = [[cell backgroundView] isKindOfClass:LGCardBackgroundView.class];
-    LGCellKind kind = LGPrefs.enabled ? LGKindForCell(cellView, LGListForCell(cellView)) : LGCellNone;
+    UIScrollView *list = LGListForCell(cellView);
 
+    // Celdas del chat → burbujas de vidrio
+    if (list && LGIsChatList(list)) { LGStyleBubbleCell(cellView); return; }
+    if (objc_getAssociatedObject(cell, &kLGBubbleGlassKey)) LGClearBubbleCell(cellView);
+
+    BOOL ours = [[cell backgroundView] isKindOfClass:LGCardBackgroundView.class];
+    LGCellKind kind = LGB(LGK_ENABLED) ? LGKindForCell(cellView, list) : LGCellNone;
+
+    if (kind != LGCellGrouped) LGUnstyleGroupedCell(cellView);
     if (kind == LGCellNone || kind == LGCellGrouped) {
         if (ours) {
             [cell setBackgroundView:nil];
@@ -178,7 +478,6 @@ static void LGStyleCell(UIView *cellView) {
     id sel = [cell selectedBackgroundView];
     if ([sel isKindOfClass:LGCardBackgroundView.class]) ((LGCardBackgroundView *)sel).capsule = chip;
 
-    // Quitar fondos blancos/grises para que se vea el cristal
     LGClearIfNeutral(cellView);
     UIView *content = [cell contentView];
     LGClearIfNeutral(content);
@@ -187,12 +486,11 @@ static void LGStyleCell(UIView *cellView) {
             s.bounds.size.height >= content.bounds.size.height - 1) LGClearIfNeutral(s);
     }
 
-    // Margen interior para que el avatar no toque el borde de la tarjeta
     if (!chip) {
         CGRect f = content.frame;
         NSValue *last = objc_getAssociatedObject(cell, &kLGInsetKey);
         if (!last || !CGRectEqualToRect(last.CGRectValue, f)) {
-            CGFloat pad = 8 + LGPrefs.spacing / 2.0;
+            CGFloat pad = 8 + LGF(LGK_SPACING) / 2.0;
             f = CGRectInset(f, pad, 0);
             content.frame = f;
             objc_setAssociatedObject(cell, &kLGInsetKey, [NSValue valueWithCGRect:f], LGRetain);
@@ -200,21 +498,20 @@ static void LGStyleCell(UIView *cellView) {
     }
 }
 
-#pragma mark - Barras de cristal
+#pragma mark - Barras de vidrio
 
 static UIBarAppearance *LGGlassAppearance(UIBarAppearance *ap, BOOL edge) {
-    if (!ap || !LGPrefs.enabled || !LGPrefs.bars) return ap;
+    if (!ap || !LGB(LGK_ENABLED) || !LGB(LGK_BARS)) return ap;
     UIBarAppearance *c = [ap copy];
     [c configureWithTransparentBackground];
     if (!edge) c.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
-    c.backgroundColor = edge ? UIColor.clearColor : [LGAccentColor() colorWithAlphaComponent:0.05];
+    c.backgroundColor = UIColor.clearColor;
     c.shadowColor = UIColor.clearColor;
     return c;
 }
 
 static BOOL LGTabCapsuleActive(void) {
-    // En iOS 26 la barra de pestañas ya es una cápsula de cristal nativa
-    return LGPrefs.enabled && LGPrefs.tabCapsule && !LGSystemIsAtLeast26();
+    return LGB(LGK_ENABLED) && LGB(LGK_TAB) && !LGSystemIsAtLeast26();
 }
 
 static UITabBarAppearance *LGTabAppearance(UITabBarAppearance *ap, BOOL edge) {
@@ -229,13 +526,13 @@ static UITabBarAppearance *LGTabAppearance(UITabBarAppearance *ap, BOOL edge) {
 }
 
 static void LGStyleNavBar(UINavigationBar *bar) {
-    if (!LGPrefs.enabled || !LGPrefs.bars) return;
+    if (!LGB(LGK_ENABLED) || !LGB(LGK_BARS)) return;
     NSNumber *v = objc_getAssociatedObject(bar, &kLGBarVerKey);
     if (v.unsignedIntegerValue == LGPrefs.version) return;
     objc_setAssociatedObject(bar, &kLGBarVerKey, @(LGPrefs.version), LGRetain);
     UINavigationBarAppearance *std = bar.standardAppearance;
-    bar.standardAppearance = std;                               // pasa por el hook
-    bar.scrollEdgeAppearance = bar.scrollEdgeAppearance ?: std; // arriba: totalmente transparente
+    bar.standardAppearance = std;
+    bar.scrollEdgeAppearance = bar.scrollEdgeAppearance ?: std;
 }
 
 static void LGStyleTabBar(UITabBar *bar) {
@@ -262,7 +559,7 @@ static void LGStyleTabBar(UITabBar *bar) {
 
 static void LGStyleSearchField(UITextField *tf) {
     LGGlassView *g = objc_getAssociatedObject(tf, &kLGSearchGlassKey);
-    BOOL want = LGPrefs.enabled && LGPrefs.search && !LGIsExcluded(tf);
+    BOOL want = LGB(LGK_ENABLED) && LGB(LGK_SEARCH) && !LGIsExcluded(tf);
     if (!want) {
         if (g) {
             [g removeFromSuperview];
@@ -286,7 +583,116 @@ static void LGStyleSearchField(UITextField *tf) {
     tf.backgroundColor = UIColor.clearColor;
 }
 
-#pragma mark - Gesto para abrir ajustes
+#pragma mark - Botón flotante
+
+@interface LGFloatingButton : UIView
+@end
+
+@implementation LGFloatingButton {
+    LGGlassView *_glass;
+    UIImageView *_icon;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:CGRectMake(0, 0, 50, 50)])) {
+        _glass = [[LGGlassView alloc] initWithFrame:self.bounds];
+        _glass.capsule = YES;
+        [self addSubview:_glass];
+
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold];
+        UIImage *img = [UIImage systemImageNamed:@"drop.halffull" withConfiguration:cfg] ?: [UIImage systemImageNamed:@"sparkles" withConfiguration:cfg];
+        _icon = [[UIImageView alloc] initWithImage:img];
+        _icon.tintColor = UIColor.labelColor;
+        _icon.contentMode = UIViewContentModeCenter;
+        _icon.frame = self.bounds;
+        [self addSubview:_icon];
+
+        self.layer.shadowColor = UIColor.blackColor.CGColor;
+        self.layer.shadowOpacity = 0.18;
+        self.layer.shadowRadius = 8;
+        self.layer.shadowOffset = CGSizeMake(0, 3);
+
+        [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap)]];
+        [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
+        lp.minimumPressDuration = 0.6;
+        [self addGestureRecognizer:lp];
+    }
+    return self;
+}
+
+- (void)tap {
+    UIImpactFeedbackGenerator *h = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [h impactOccurred];
+    [LGSettingsViewController presentFromTopViewController];
+}
+
+- (void)hold:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    UIViewController *top = LGTopViewController();
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Botón de LiquidWA"
+        message:@"¿Ocultar el botón? Podrás abrir los ajustes agitando el iPhone o con 3 dedos, y volver a activarlo desde ahí."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Ocultar" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        [LGPrefs savePref:@NO forKey:LGK_FLOAT_BUTTON notify:YES];
+    }]];
+    [top presentViewController:a animated:YES completion:nil];
+}
+
+- (CGRect)allowedArea {
+    UIView *sv = self.superview;
+    UIEdgeInsets in = sv.safeAreaInsets;
+    return CGRectMake(in.left + 8 + 25, in.top + 8 + 25,
+                      sv.bounds.size.width - in.left - in.right - 16 - 50,
+                      sv.bounds.size.height - in.top - in.bottom - 16 - 50);
+}
+
+- (void)placeFromPrefs {
+    CGRect area = [self allowedArea];
+    CGFloat fx = 1, fy = 0.62;
+    NSArray *parts = [[LGPrefs stringFor:LGK_FLOAT_POS] componentsSeparatedByString:@","];
+    if (parts.count == 2) { fx = [parts[0] doubleValue]; fy = [parts[1] doubleValue]; }
+    self.center = CGPointMake(area.origin.x + area.size.width * fx, area.origin.y + area.size.height * fy);
+}
+
+- (void)pan:(UIPanGestureRecognizer *)g {
+    UIView *sv = self.superview;
+    CGPoint t = [g translationInView:sv];
+    self.center = CGPointMake(self.center.x + t.x, self.center.y + t.y);
+    [g setTranslation:CGPointZero inView:sv];
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        CGRect area = [self allowedArea];
+        CGFloat fx = self.center.x < CGRectGetMidX(sv.bounds) ? 0 : 1;   // se pega al borde más cercano
+        CGFloat fy = MIN(MAX((self.center.y - area.origin.y) / MAX(area.size.height, 1), 0), 1);
+        [LGPrefs savePref:[NSString stringWithFormat:@"%.0f,%.3f", fx, fy] forKey:LGK_FLOAT_POS notify:NO];
+        [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.7 initialSpringVelocity:0.5 options:0 animations:^{
+            [self placeFromPrefs];
+        } completion:nil];
+    }
+}
+
+@end
+
+static char kLGFloatKey;
+
+static void LGUpdateFloatingButton(UIWindow *w) {
+    if (!objc_getAssociatedObject(w, &kLGGestureKey) || !w.isKeyWindow || !w.rootViewController) return;
+    LGFloatingButton *b = objc_getAssociatedObject(w, &kLGFloatKey);
+    if (!LGB(LGK_FLOAT_BUTTON)) {
+        if (b) { [b removeFromSuperview]; objc_setAssociatedObject(w, &kLGFloatKey, nil, LGRetain); }
+        return;
+    }
+    if (!b) {
+        b = [LGFloatingButton new];
+        objc_setAssociatedObject(w, &kLGFloatKey, b, LGRetain);
+    }
+    if (b.superview != w) { [w addSubview:b]; [b placeFromPrefs]; }
+    else if (w.subviews.lastObject != b) [w bringSubviewToFront:b];
+    b.hidden = sSettingsVisible;
+}
+
+#pragma mark - Abrir ajustes: 3 dedos · agitar · botón
 
 @interface LGGestureTarget : NSObject
 + (instancetype)shared;
@@ -312,8 +718,8 @@ static void LGShowWelcomeIfNeeded(void) {
         if (!top) return;
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:LGK_WELCOME];
         UIAlertController *a = [UIAlertController
-            alertControllerWithTitle:@"LiquidWA ✨"
-                             message:@"Cristal líquido activado.\n\nMantén pulsada la pantalla con 3 dedos para abrir los ajustes (transparencia, redondeo, colores…).\n\nPor AZA"
+            alertControllerWithTitle:@"LiquidWA 2.0 ✨"
+                             message:@"Vidrio líquido activado.\n\nAbre los ajustes con el botón flotante de vidrio, agitando el iPhone o manteniendo 3 dedos en la pantalla.\n\nPor AZA"
                       preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Abrir ajustes" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             [LGSettingsViewController presentFromTopViewController];
@@ -326,7 +732,7 @@ static void LGShowWelcomeIfNeeded(void) {
 static void LGInstallGesture(UIWindow *w) {
     if (objc_getAssociatedObject(w, &kLGGestureKey)) return;
     NSString *wn = NSStringFromClass(w.class);
-    if ([wn containsString:@"Keyboard"] || [wn containsString:@"TextEffects"]) return;
+    if ([wn containsString:@"Keyboard"] || [wn containsString:@"TextEffects"] || w.windowLevel > UIWindowLevelNormal) return;
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
         initWithTarget:LGGestureTarget.shared action:@selector(handle:)];
     lp.numberOfTouchesRequired = 3;
@@ -336,11 +742,13 @@ static void LGInstallGesture(UIWindow *w) {
     [w addGestureRecognizer:lp];
     objc_setAssociatedObject(w, &kLGGestureKey, lp, LGRetain);
     LGShowWelcomeIfNeeded();
+    LGUpdateFloatingButton(w);
 }
 
 #pragma mark - Refresco en vivo
 
 static void LGRefreshView(UIView *v) {
+    if ([v isKindOfClass:LGFloatingButton.class]) return;
     if ([v isKindOfClass:UINavigationBar.class]) LGStyleNavBar((UINavigationBar *)v);
     else if ([v isKindOfClass:UITabBar.class]) LGStyleTabBar((UITabBar *)v);
     else if ([v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class]) LGStyleList((UIScrollView *)v);
@@ -352,6 +760,7 @@ static void LGRefreshView(UIView *v) {
 static void LGRefreshAll(void) {
     for (UIWindow *w in LGAllWindows()) {
         LGRefreshView(w);
+        LGUpdateFloatingButton(w);
         [w layoutIfNeeded];
     }
 }
@@ -443,7 +852,7 @@ static void LGRefreshAll(void) {
 %hook UISearchBar
 - (void)layoutSubviews {
     %orig;
-    if (LGPrefs.enabled && LGPrefs.search && !objc_getAssociatedObject(self, &kLGSearchBarKey) && !LGIsExcluded(self)) {
+    if (LGB(LGK_ENABLED) && LGB(LGK_SEARCH) && !objc_getAssociatedObject(self, &kLGSearchBarKey) && !LGIsExcluded(self)) {
         objc_setAssociatedObject(self, &kLGSearchBarKey, @YES, LGRetain);
         self.backgroundImage = [UIImage new];
     }
@@ -465,6 +874,17 @@ static void LGRefreshAll(void) {
 - (void)becomeKeyWindow {
     %orig;
     LGInstallGesture(self);
+    LGUpdateFloatingButton(self);
+}
+- (void)layoutSubviews {
+    %orig;
+    LGUpdateFloatingButton(self);
+}
+- (void)motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event {
+    %orig;
+    if (motion == UIEventSubtypeMotionShake && LGB(LGK_SHAKE) && self.isKeyWindow) {
+        [LGSettingsViewController presentFromTopViewController];
+    }
 }
 %end
 
@@ -474,9 +894,13 @@ static void LGRefreshAll(void) {
         if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) return;
         [LGPrefs reload];
         %init;
-        [NSNotificationCenter.defaultCenter addObserverForName:LGPrefsChangedNotification
-                                                        object:nil
-                                                         queue:NSOperationQueue.mainQueue
-                                                    usingBlock:^(NSNotification *n) { LGRefreshAll(); }];
+        NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+        [nc addObserverForName:LGPrefsChangedNotification object:nil queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *n) { LGRefreshAll(); }];
+        [nc addObserverForName:LGSettingsVisibilityNotification object:nil queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *n) {
+            sSettingsVisible = [n.userInfo[@"visible"] boolValue];
+            for (UIWindow *w in LGAllWindows()) LGUpdateFloatingButton(w);
+        }];
     }
 }

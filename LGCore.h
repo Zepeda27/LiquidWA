@@ -1,79 +1,107 @@
-// LiquidWA — núcleo: ajustes, vistas de cristal y utilidades
+// LiquidWA 2.0 — núcleo: ajustes, colores, vistas de vidrio y utilidades
 // Por AZA
 
 #import <UIKit/UIKit.h>
 
-#define LGK_ENABLED  @"LGWA_enabled"
-#define LGK_NATIVE   @"LGWA_nativeGlass"
-#define LGK_CLEAR    @"LGWA_clearGlass"
-#define LGK_BORDERS  @"LGWA_borders"
-#define LGK_CARDS    @"LGWA_cards"
-#define LGK_CHIPS    @"LGWA_chips"
-#define LGK_GRADIENT @"LGWA_gradient"
-#define LGK_GROUPED  @"LGWA_groupedGlass"
-#define LGK_BARS     @"LGWA_bars"
-#define LGK_TAB      @"LGWA_tabCapsule"
-#define LGK_SEARCH   @"LGWA_search"
-#define LGK_TRANSP   @"LGWA_transparency"
-#define LGK_RADIUS   @"LGWA_radius"
-#define LGK_SPACING  @"LGWA_spacing"
-#define LGK_THEME    @"LGWA_theme"
-#define LGK_EXCLUDE  @"LGWA_exclude"
-#define LGK_WELCOME  @"LGWA_welcomeShown"
+// ---- Claves de ajustes ----
+#define LGK_ENABLED        @"LGWA_enabled"
+#define LGK_NATIVE         @"LGWA_nativeGlass"
+#define LGK_CLEAR          @"LGWA_clearGlass"
+#define LGK_BORDERS        @"LGWA_borders"
+#define LGK_SHADOW         @"LGWA_shadow"
+#define LGK_OPACITY        @"LGWA_opacity"        // 0–1: cuánto color/blanco lleva el vidrio
+#define LGK_BLUR           @"LGWA_blur"           // 0–1: desenfoque extra
+#define LGK_TINT           @"LGWA_glassTint"      // hex o "" (sin color)
+#define LGK_RADIUS         @"LGWA_radius"
+#define LGK_SPACING        @"LGWA_spacing"
+#define LGK_THEME          @"LGWA_theme"          // 0–4 predefinidos · 5 personalizado
+#define LGK_BG_TOP         @"LGWA_bgTop"
+#define LGK_BG_BOTTOM      @"LGWA_bgBottom"
+#define LGK_ANIMATED       @"LGWA_animatedBg"
+#define LGK_GRADIENT       @"LGWA_gradient"
+#define LGK_CARDS          @"LGWA_cards"
+#define LGK_CHIPS          @"LGWA_chips"
+#define LGK_GROUPED        @"LGWA_groupedGlass"
+#define LGK_BARS           @"LGWA_bars"
+#define LGK_TAB            @"LGWA_tabCapsule"
+#define LGK_SEARCH         @"LGWA_search"
+#define LGK_CHAT_BUBBLES   @"LGWA_chatBubbles"
+#define LGK_CHAT_COMPOSER  @"LGWA_chatComposer"
+#define LGK_BUBBLE_SCALE   @"LGWA_bubbleScale"    // 0.8–1.2
+#define LGK_BUBBLE_RADIUS  @"LGWA_bubbleRadius"
+#define LGK_BUBBLE_KEEP    @"LGWA_bubbleKeep"     // 0–1: cuánto se ve el color original de WhatsApp
+#define LGK_MY_BUBBLE      @"LGWA_myBubbleColor"
+#define LGK_OTHER_BUBBLE   @"LGWA_otherBubbleColor"
+#define LGK_FLOAT_BUTTON   @"LGWA_floatingButton"
+#define LGK_FLOAT_POS      @"LGWA_floatingPos"
+#define LGK_SHAKE          @"LGWA_shake"
+#define LGK_EXCLUDE        @"LGWA_exclude"
+#define LGK_WELCOME        @"LGWA_welcome2"
+
+#define LGB(k) [LGPrefs boolFor:(k)]
+#define LGF(k) [LGPrefs floatFor:(k)]
+#define LGC(k) [LGPrefs colorFor:(k)]
 
 FOUNDATION_EXPORT NSString *const LGPrefsChangedNotification;
+FOUNDATION_EXPORT NSString *const LGSettingsVisibilityNotification;
 
 @interface LGPrefs : NSObject
 + (void)reload;
 + (NSUInteger)version;
-+ (BOOL)enabled;
-+ (BOOL)nativeGlass;
-+ (BOOL)clearGlass;
-+ (BOOL)borders;
-+ (BOOL)cards;
-+ (BOOL)chips;
-+ (BOOL)gradient;
-+ (BOOL)groupedGlass;
-+ (BOOL)bars;
-+ (BOOL)tabCapsule;
-+ (BOOL)search;
-+ (CGFloat)transparency;   // 0 = más opaco · 1 = más transparente
-+ (CGFloat)radius;         // redondeo de tarjetas (pt)
-+ (CGFloat)spacing;        // separación entre tarjetas (pt)
++ (NSDictionary *)defaults;
++ (BOOL)boolFor:(NSString *)key;
++ (CGFloat)floatFor:(NSString *)key;
++ (NSString *)stringFor:(NSString *)key;
++ (UIColor *)colorFor:(NSString *)key;      // nil si está vacío
 + (NSInteger)theme;
 + (NSArray<NSString *> *)excludedKeywords;
-+ (id)objectForKey:(NSString *)key;
 + (void)savePref:(id)value forKey:(NSString *)key notify:(BOOL)notify;
 + (void)notifyChanged;
 + (void)resetAll;
++ (NSString *)exportTheme;
++ (BOOL)importTheme:(NSString *)code;
 @end
 
+// ---- Colores ----
+FOUNDATION_EXPORT UIColor *LGColorFromHex(NSString *hex);
+FOUNDATION_EXPORT NSString *LGHexFromColor(UIColor *color);
+FOUNDATION_EXPORT NSArray<NSString *> *LGPaletteHexes(void);
 FOUNDATION_EXPORT NSArray<NSString *> *LGThemeNames(void);
+/// [arriba, abajo, mancha1, mancha2] para un tema y modo
+FOUNDATION_EXPORT NSArray<UIColor *> *LGThemeColors(NSInteger theme, BOOL dark);
 FOUNDATION_EXPORT UIColor *LGAccentColor(void);
+
+// ---- Sistema ----
 FOUNDATION_EXPORT BOOL LGNativeGlassAvailable(void);
 FOUNDATION_EXPORT BOOL LGSystemIsAtLeast26(void);
-FOUNDATION_EXPORT UIVisualEffect *LGMakeEffect(void);
-FOUNDATION_EXPORT UIColor *LGGroupedCellColor(void);
 FOUNDATION_EXPORT UIViewController *LGViewControllerForView(UIView *v);
 FOUNDATION_EXPORT UIViewController *LGTopViewController(void);
 FOUNDATION_EXPORT NSArray<UIWindow *> *LGAllWindows(void);
 FOUNDATION_EXPORT BOOL LGIsExcluded(UIView *v);
 
-/// Panel de cristal: desenfoque (o UIGlassEffect nativo en iOS 26) + tinte + brillo + borde.
+/// Panel de vidrio: Liquid Glass nativo (iOS 26+) o desenfoque, sin color por defecto.
 @interface LGGlassView : UIView
-@property (nonatomic) BOOL capsule;          // bordes totalmente redondos
-@property (nonatomic) CGFloat fixedRadius;   // > 0 ignora el ajuste global
-@property (nonatomic) BOOL highlighted;      // estado pulsado/seleccionado
+@property (nonatomic) BOOL capsule;              // bordes totalmente redondos
+@property (nonatomic) CGFloat fixedRadius;       // > 0 ignora el ajuste global
+@property (nonatomic) BOOL square;               // sin redondeo propio
+@property (nonatomic) CACornerMask cornerMask;   // esquinas a redondear
+@property (nonatomic) BOOL highlighted;          // pulsado/seleccionado
+@property (nonatomic, strong) UIColor *tintOverride; // color propio (burbujas)
 - (void)refresh;
 @end
 
-/// Fondo de celda: tarjeta flotante de cristal (con márgenes) o cápsula.
+/// Fondo de celda: tarjeta flotante (con márgenes y sombra) o cápsula.
 @interface LGCardBackgroundView : UIView
 @property (nonatomic) BOOL capsule;
 @property (nonatomic) BOOL highlighted;
 @end
 
-/// Fondo degradado con manchas de color para que el cristal "refracte".
+/// Fondo degradado con manchas de color (opcionalmente animadas).
 @interface LGBackdropView : UIView
 - (void)refresh;
+@end
+
+/// Contenedor débil para objetos asociados.
+@interface LGWeakBox : NSObject
+@property (nonatomic, weak) id obj;
 @end
