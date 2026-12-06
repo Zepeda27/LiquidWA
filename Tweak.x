@@ -343,6 +343,86 @@ static void LGFadeShape(CAShapeLayer *l, CGFloat keep) {
     CGColorRelease(c);
 }
 
+#pragma mark Colita de WhatsApp
+
+static char kLGTailsKey, kLGTailOrigKey;
+
+// Oculta (o restaura) las piezas sueltas de la colita que dibuja WhatsApp
+static void LGRestoreTails(UIView *cell) {
+    NSArray<LGWeakBox *> *list = objc_getAssociatedObject(cell, &kLGTailsKey);
+    for (LGWeakBox *b in list) {
+        id o = b.obj;
+        NSNumber *orig = o ? objc_getAssociatedObject(o, &kLGTailOrigKey) : nil;
+        if (!orig) continue;
+        if ([o isKindOfClass:UIView.class]) ((UIView *)o).alpha = orig.doubleValue;
+        else ((CALayer *)o).opacity = orig.floatValue;
+        objc_setAssociatedObject(o, &kLGTailOrigKey, nil, LGRetain);
+    }
+    objc_setAssociatedObject(cell, &kLGTailsKey, nil, LGRetain);
+}
+
+static void LGRememberTail(UIView *cell, id obj, CGFloat current) {
+    if (!objc_getAssociatedObject(obj, &kLGTailOrigKey))
+        objc_setAssociatedObject(obj, &kLGTailOrigKey, @(current), LGRetain);
+    NSMutableArray *list = objc_getAssociatedObject(cell, &kLGTailsKey);
+    if (!list) {
+        list = [NSMutableArray array];
+        objc_setAssociatedObject(cell, &kLGTailsKey, list, LGRetain);
+    }
+    for (LGWeakBox *b in list) if (b.obj == obj) return;
+    LGWeakBox *b = [LGWeakBox new];
+    b.obj = obj;
+    [list addObject:b];
+}
+
+// ¿Este rectángulo está pegado a una esquina inferior de la burbuja?
+static BOOL LGIsTailRect(CGRect f, CGRect bf) {
+    if (f.size.width < 3 || f.size.width > 28 || f.size.height < 3 || f.size.height > 32) return NO;
+    if (fabs(CGRectGetMaxY(f) - CGRectGetMaxY(bf)) > 12) return NO;
+    // La colita siempre sobresale del borde (así no se confunde con la hora o los ✓✓)
+    BOOL left = CGRectGetMinX(f) < CGRectGetMinX(bf) - 1 && CGRectGetMaxX(f) > CGRectGetMinX(bf) - 22;
+    BOOL right = CGRectGetMaxX(f) > CGRectGetMaxX(bf) + 1 && CGRectGetMinX(f) < CGRectGetMaxX(bf) + 22;
+    return left || right;
+}
+
+// Busca la colita (vistas o capas pequeñas en la esquina inferior). Si hide = YES, la oculta.
+static BOOL LGFindTails(UIView *cell, UIView *bubble, UIView *glass, BOOL hide) {
+    BOOL found = NO;
+    UIView *parent = bubble.superview;
+    CGRect bf = bubble.frame;
+    NSMutableArray<UIView *> *views = [NSMutableArray arrayWithArray:parent.subviews];
+    [views addObjectsFromArray:bubble.subviews];
+    for (UIView *v in views) {
+        if (v == bubble || v == glass || [v isKindOfClass:LGGlassView.class] || [v isKindOfClass:UILabel.class]) continue;
+        if (v.hidden || LGViewHasText(v, 0)) continue;
+        CGRect f = v.superview == parent ? v.frame : [bubble convertRect:v.frame toView:parent];
+        if (!LGIsTailRect(f, bf)) continue;
+        found = YES;
+        if (hide && v.alpha > 0.01) {
+            LGRememberTail(cell, v, v.alpha);
+            v.alpha = 0;
+        }
+    }
+    // Capas dibujadas a mano que se salen por la esquina
+    NSMutableArray<CALayer *> *layers = [NSMutableArray arrayWithArray:bubble.layer.sublayers ?: @[]];
+    for (CALayer *l in layers) {
+        if (l.hidden || l == glass.layer) continue;
+        CGRect f = [bubble.layer convertRect:l.bounds fromLayer:l];
+        if ([l isKindOfClass:CAShapeLayer.class] && ((CAShapeLayer *)l).path) {
+            CGRect pb = CGPathGetBoundingBox(((CAShapeLayer *)l).path);
+            f = [bubble.layer convertRect:pb fromLayer:l];
+        }
+        f = [bubble convertRect:f toView:parent];
+        if (!LGIsTailRect(f, bf)) continue;
+        found = YES;
+        if (hide && l.opacity > 0.01) {
+            LGRememberTail(cell, l, l.opacity);
+            l.opacity = 0;
+        }
+    }
+    return found;
+}
+
 #pragma mark Celda del chat
 
 static void LGClearBubbleCell(UIView *cell) {
@@ -355,6 +435,7 @@ static void LGClearBubbleCell(UIView *cell) {
     LGRestoreFadeView(fv.obj); fv.obj = nil;
     LGWeakBox *fs = objc_getAssociatedObject(cell, &kLGFadeShapeKey);
     LGRestoreFadeShape(fs.obj); fs.obj = nil;
+    LGRestoreTails(cell);
     LGWeakBox *box = objc_getAssociatedObject(cell, &kLGBubbleViewKey);
     box.obj = nil;
     UIView *content = [(id)cell contentView];
@@ -374,6 +455,7 @@ static void LGStyleBubbleCell(UIView *cell) {
     if (!LGB(LGK_CHAT_BUBBLES)) { LGClearBubbleCell(cell); return; }
     UIView *content = [(id)cell contentView];
     CGFloat cw = content.bounds.size.width;
+    BOOL replace = LGB(LGK_REPLACE_BUBBLES);
 
     LGWeakBox *box = LGBox(cell, &kLGBubbleViewKey);
     UIView *bubble = box.obj;
@@ -389,7 +471,10 @@ static void LGStyleBubbleCell(UIView *cell) {
     if (!bubble) { LGClearBubbleCell(cell); return; }
     box.obj = bubble;
 
-    // ---- Forma exacta de la burbuja (con colita) ----
+    CGRect bfc = [bubble convertRect:bubble.bounds toView:content];
+    BOOL mine = CGRectGetMidX(bfc) > cw / 2;
+
+    // ---- Forma de la burbuja ----
     UIView *shapeView = bubble;
     UIImage *maskImage = nil;
     UIBezierPath *maskPath = nil;
@@ -423,30 +508,49 @@ static void LGStyleBubbleCell(UIView *cell) {
         }
     }
 
-    // ---- Vidrio detrás ----
     LGGlassView *g = objc_getAssociatedObject(cell, &kLGBubbleGlassKey);
     if (!g) {
         g = [LGGlassView new];
         objc_setAssociatedObject(cell, &kLGBubbleGlassKey, g, LGRetain);
     }
+
+    // ---- Colita: la de WhatsApp se oculta y LiquidWA dibuja la suya ----
+    BOOL hasTail = NO;
+    if (!maskImage) {
+        hasTail = LGFindTails(cell, bubble, g, replace);
+        if (!replace) LGRestoreTails(cell);
+    }
+    CGRect frame = shapeView.frame;
+    if (replace && !maskImage) {
+        CGFloat radius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
+        if (hasTail && LGB(LGK_BUBBLE_TAIL)) {
+            // El vidrio crece un poco para que quepa la colita
+            UIEdgeInsets grow = mine ? UIEdgeInsetsMake(0, 0, 2, 8) : UIEdgeInsetsMake(0, 8, 2, 0);
+            frame = CGRectMake(frame.origin.x - grow.left, frame.origin.y, frame.size.width + grow.left + grow.right, frame.size.height + grow.bottom);
+            CGRect r = CGRectMake(grow.left, 0, shapeView.bounds.size.width, shapeView.bounds.size.height);
+            maskPath = LGBubblePathWithTail(r, radius, mine);
+        } else {
+            maskPath = nil;   // burbuja redondeada simple con el redondeo de LiquidWA
+        }
+    }
+
+    // ---- Vidrio detrás ----
     UIView *parent = shapeView.superview;
     if (g.superview != parent ||
         [parent.subviews indexOfObject:g] > [parent.subviews indexOfObject:shapeView]) {
         [parent insertSubview:g belowSubview:shapeView];
     }
-    g.frame = shapeView.frame;
+    g.frame = frame;
     CGAffineTransform st = shapeView.transform;
     g.maskTransform = CGAffineTransformMakeScale(st.a < 0 ? -1 : 1, st.d < 0 ? -1 : 1);
     g.maskImage = maskImage;
     g.maskPath = maskPath;
     g.fixedRadius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
-
-    CGRect bf = [bubble convertRect:bubble.bounds toView:content];
-    BOOL mine = CGRectGetMidX(bf) > cw / 2;
     g.tintOverride = LGC(mine ? LGK_MY_BUBBLE : LGK_OTHER_BUBBLE);
+    g.gradientTint = mine && LGB(LGK_BUBBLE_GRADIENT);
 
-    // ---- Color original atenuado ----
-    CGFloat keep = LGF(LGK_BUBBLE_KEEP);
+    // ---- Color de WhatsApp: reemplazado (0) o atenuado ----
+    CGFloat keep = replace ? 0 : LGF(LGK_BUBBLE_KEEP);
     LGWeakBox *fv = LGBox(cell, &kLGFadeViewKey);
     if (fv.obj && fv.obj != fadeView) LGRestoreFadeView(fv.obj);
     fv.obj = fadeView;
@@ -455,6 +559,7 @@ static void LGStyleBubbleCell(UIView *cell) {
     if (fs.obj && fs.obj != fillShape) LGRestoreFadeShape(fs.obj);
     fs.obj = fillShape;
     if (fillShape) LGFadeShape(fillShape, keep);
+    if (replace && fadeView && fadeView != bubble) LGClearIfNeutral(bubble);
 
     // ---- Tamaño (anclado a su lado para no salirse de la pantalla) ----
     CGFloat s = LGF(LGK_BUBBLE_SCALE);
@@ -830,7 +935,7 @@ static void LGShowWelcomeIfNeeded(void) {
         if (!top) return;
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:LGK_WELCOME];
         UIAlertController *a = [UIAlertController
-            alertControllerWithTitle:@"LiquidWA 2.1 ✨"
+            alertControllerWithTitle:@"LiquidWA 2.3 ✨"
                              message:@"Vidrio líquido activado.\n\nAbre los ajustes con el botón flotante de vidrio, agitando el iPhone o manteniendo 3 dedos en la pantalla.\n\nPor AZA"
                       preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Abrir ajustes" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {

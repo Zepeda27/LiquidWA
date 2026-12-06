@@ -46,6 +46,11 @@ static NSMutableDictionary<NSString *, UIColor *> *sColorCache;
         LGK_CHAT_BUBBLES: @YES,
         LGK_CHAT_COMPOSER: @YES,
         LGK_CHAT_BG: @NO,
+        LGK_REPLACE_BUBBLES: @YES,
+        LGK_BUBBLE_TAIL: @YES,
+        LGK_BUBBLE_GRADIENT: @NO,
+        LGK_MOTION_SHEEN: @YES,
+        LGK_AURORA: @NO,
         LGK_BUBBLE_SCALE: @1.0,
         LGK_BUBBLE_RADIUS: @18,
         LGK_BUBBLE_KEEP: @0.35,
@@ -220,6 +225,33 @@ UIColor *LGAccentColor(void) {
     return LGRGB(kAccent[t]);
 }
 
+#pragma mark - Burbuja con colita
+
+// Burbuja redondeada con colita propia de LiquidWA (coordenadas del vidrio)
+UIBezierPath *LGBubblePathWithTail(CGRect r, CGFloat radius, BOOL right) {
+    radius = MIN(radius, MIN(r.size.width, r.size.height) / 2);
+    UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:radius];
+    CGFloat by = CGRectGetMaxY(r);
+    UIBezierPath *t = [UIBezierPath bezierPath];
+    if (!right) {
+        CGFloat bx = CGRectGetMinX(r);
+        // mismo sentido de giro que el rectángulo para que se sumen
+        [t moveToPoint:CGPointMake(bx + 2, by - 18)];
+        [t addLineToPoint:CGPointMake(bx + 18, by - 0.5)];
+        [t addQuadCurveToPoint:CGPointMake(bx - 6, by + 0.5) controlPoint:CGPointMake(bx + 3, by + 1)];
+        [t addQuadCurveToPoint:CGPointMake(bx + 2, by - 18) controlPoint:CGPointMake(bx + 1, by - 5)];
+    } else {
+        CGFloat bx = CGRectGetMaxX(r);
+        [t moveToPoint:CGPointMake(bx - 2, by - 18)];
+        [t addQuadCurveToPoint:CGPointMake(bx + 6, by + 0.5) controlPoint:CGPointMake(bx - 1, by - 5)];
+        [t addQuadCurveToPoint:CGPointMake(bx - 18, by - 0.5) controlPoint:CGPointMake(bx - 3, by + 1)];
+    }
+    [t closePath];
+    [p appendPath:t];
+    p.usesEvenOddFillRule = NO;
+    return p;
+}
+
 #pragma mark - Sistema
 
 BOOL LGSystemIsAtLeast26(void) {
@@ -355,7 +387,10 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     UIVisualEffectView *_blur;   // desenfoque extra (debajo)
     UIVisualEffectView *_fx;     // vidrio
     UIView *_tint;               // opacidad / color
-    CAGradientLayer *_sheen;     // brillo
+    CAGradientLayer *_tintGrad;  // degradado del tema (opcional)
+    UIView *_sheenClip;          // recorte del brillo
+    UIView *_sheenView;          // brillo (se mueve con el giro del iPhone)
+    CAGradientLayer *_sheen;
     NSUInteger _ver;
     CGFloat _lastRadius;
 }
@@ -381,11 +416,22 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
         _tint = [UIView new];
         [self addSubview:_tint];
 
+        _tintGrad = [CAGradientLayer layer];
+        _tintGrad.startPoint = CGPointMake(0, 0);
+        _tintGrad.endPoint = CGPointMake(1, 1);
+        [_tint.layer addSublayer:_tintGrad];
+
+        _sheenClip = [UIView new];
+        _sheenClip.clipsToBounds = YES;
+        _sheenClip.userInteractionEnabled = NO;
+        [self addSubview:_sheenClip];
+        _sheenView = [UIView new];
+        [_sheenClip addSubview:_sheenView];
         _sheen = [CAGradientLayer layer];
         _sheen.startPoint = CGPointMake(0, 0);
         _sheen.endPoint = CGPointMake(1, 1);
         _sheen.locations = @[@0, @0.5, @1];
-        [self.layer addSublayer:_sheen];
+        [_sheenView.layer addSublayer:_sheen];
 
         [self refresh];
     }
@@ -441,6 +487,28 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     }
 }
 
+- (void)setGradientTint:(BOOL)v {
+    if (_gradientTint == v) return;
+    _gradientTint = v;
+    [self refresh];
+}
+
+- (void)updateMotion {
+    BOOL want = LGB(LGK_MOTION_SHEEN) && !_sheenClip.hidden;
+    if (want == (_sheenView.motionEffects.count > 0)) return;
+    if (!want) {
+        for (UIMotionEffect *m in _sheenView.motionEffects.copy) [_sheenView removeMotionEffect:m];
+        return;
+    }
+    UIInterpolatingMotionEffect *x = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.x" type:UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
+    x.minimumRelativeValue = @(-28); x.maximumRelativeValue = @(28);
+    UIInterpolatingMotionEffect *y = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.y" type:UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis];
+    y.minimumRelativeValue = @(-22); y.maximumRelativeValue = @(22);
+    UIMotionEffectGroup *g = [UIMotionEffectGroup new];
+    g.motionEffects = @[x, y];
+    [_sheenView addMotionEffect:g];
+}
+
 - (void)setTintOverride:(UIColor *)c {
     if (c == _tintOverride || [c isEqual:_tintOverride]) return;
     _tintOverride = c;
@@ -490,10 +558,20 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     _tint.backgroundColor = [base colorWithAlphaComponent:a];
     if (self.highlighted && !color) _tint.backgroundColor = [UIColor colorWithWhite:dark ? 1 : 0.5 alpha:MAX(a, 0.15)];
 
+    // Degradado del tema (burbujas)
+    _tintGrad.hidden = !self.gradientTint;
+    if (self.gradientTint) {
+        NSArray<UIColor *> *tc = LGThemeColors(LGPrefs.theme, dark);
+        CGFloat ga = 0.30 + opacity * 0.45;
+        _tintGrad.colors = @[(id)[tc[3] colorWithAlphaComponent:ga].CGColor, (id)[tc[2] colorWithAlphaComponent:ga].CGColor];
+        _tint.backgroundColor = UIColor.clearColor;
+    }
+
     _sheen.colors = @[(id)[UIColor colorWithWhite:1 alpha:dark ? 0.10 : 0.30].CGColor,
                       (id)[UIColor colorWithWhite:1 alpha:0].CGColor,
                       (id)[UIColor colorWithWhite:1 alpha:dark ? 0.04 : 0.12].CGColor];
-    _sheen.hidden = !LGB(LGK_BORDERS) || [self isShaped];
+    _sheenClip.hidden = !LGB(LGK_BORDERS);
+    [self updateMotion];
     self.layer.borderWidth = (LGB(LGK_BORDERS) && ![self isShaped]) ? 0.75 : 0;
     self.layer.borderColor = [UIColor colorWithWhite:1 alpha:dark ? 0.16 : 0.55].CGColor;
     _lastRadius = -1;
@@ -509,10 +587,13 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     _blur.frame = b;
     _fx.frame = b;
     _tint.frame = b;
-    _sheen.frame = b;
+    _tintGrad.frame = _tint.bounds;
+    _sheenClip.frame = b;
+    _sheenView.frame = CGRectInset(_sheenClip.bounds, -30, -30);
+    _sheen.frame = _sheenView.bounds;
     if ([self isShaped]) {
         // Forma exacta de la burbuja (con colita): sin redondeo propio
-        for (UIView *v in @[_blur, _fx, _tint]) [self applyShapeMaskTo:v];
+        for (UIView *v in @[_blur, _fx, _tint, _sheenClip]) [self applyShapeMaskTo:v];
         if (_lastRadius != 0) {
             _lastRadius = 0;
             self.layer.cornerRadius = 0;
@@ -522,8 +603,8 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
         [CATransaction commit];
         return;
     }
-    if (_blur.maskView || _fx.maskView || _tint.maskView) {
-        for (UIView *v in @[_blur, _fx, _tint]) v.maskView = nil;
+    if (_blur.maskView || _fx.maskView || _tint.maskView || _sheenClip.maskView) {
+        for (UIView *v in @[_blur, _fx, _tint, _sheenClip]) v.maskView = nil;
         self.clipsToBounds = YES;
     }
     CGFloat r = [self currentRadius];
@@ -640,7 +721,47 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     _blob1.colors = @[(id)[c[2] colorWithAlphaComponent:a].CGColor, (id)[c[2] colorWithAlphaComponent:0].CGColor];
     _blob2.colors = @[(id)[c[3] colorWithAlphaComponent:a * 0.9].CGColor, (id)[c[3] colorWithAlphaComponent:0].CGColor];
     [CATransaction commit];
+    [_blob1 removeAnimationForKey:@"aurora"];
+    [_blob2 removeAnimationForKey:@"aurora"];
     [self updateAnimation];
+    [self updateAurora];
+}
+
+static UIColor *LGShiftHue(UIColor *c, CGFloat delta) {
+    CGFloat h, s, b, a;
+    if (![c getHue:&h saturation:&s brightness:&b alpha:&a]) return c;
+    h = fmod(h + delta + 1.0, 1.0);
+    return [UIColor colorWithHue:h saturation:MAX(s, 0.35) brightness:b alpha:a];
+}
+
+// Aurora: las manchas de color cambian de tono lentamente
+- (void)updateAurora {
+    BOOL on = LGB(LGK_AURORA) && self.window != nil;
+    if (!on) {
+        [_blob1 removeAnimationForKey:@"aurora"];
+        [_blob2 removeAnimationForKey:@"aurora"];
+        return;
+    }
+    if ([_blob1 animationForKey:@"aurora"]) return;
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSArray<UIColor *> *c = LGThemeColors(LGPrefs.theme, dark);
+    CGFloat a = dark ? 0.35 : 0.55;
+    NSArray *blobs = @[_blob1, _blob2];
+    for (NSUInteger i = 0; i < 2; i++) {
+        UIColor *base = c[2 + i];
+        NSMutableArray *values = [NSMutableArray array];
+        for (NSNumber *d in @[@0, @0.12, @0.28, @0.45, @0.62, @0.80, @1.0]) {
+            UIColor *col = LGShiftHue(base, d.doubleValue);
+            [values addObject:@[(id)[col colorWithAlphaComponent:a].CGColor, (id)[col colorWithAlphaComponent:0].CGColor]];
+        }
+        CAKeyframeAnimation *k = [CAKeyframeAnimation animationWithKeyPath:@"colors"];
+        k.values = values;
+        k.duration = i == 0 ? 24 : 31;
+        k.repeatCount = HUGE_VALF;
+        k.removedOnCompletion = NO;
+        k.calculationMode = kCAAnimationLinear;
+        [blobs[i] addAnimation:k forKey:@"aurora"];
+    }
 }
 
 - (void)updateAnimation {
@@ -671,6 +792,7 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [self updateAnimation];
+    [self updateAurora];
 }
 
 - (void)layoutSubviews {

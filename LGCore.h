@@ -31,6 +31,11 @@
 #define LGK_BUBBLE_SCALE   @"LGWA_bubbleScale"    // 0.8–1.2
 #define LGK_BUBBLE_RADIUS  @"LGWA_bubbleRadius"
 #define LGK_BUBBLE_KEEP    @"LGWA_bubbleKeep"     // 0–1: cuánto se ve el color original de WhatsApp
+#define LGK_REPLACE_BUBBLES @"LGWA_replaceBubbles" // reemplazar fondo y colita de WhatsApp por los de LiquidWA
+#define LGK_BUBBLE_TAIL    @"LGWA_bubbleTail"     // dibujar colita propia
+#define LGK_BUBBLE_GRADIENT @"LGWA_bubbleGradient" // degradado del tema en mis burbujas
+#define LGK_MOTION_SHEEN   @"LGWA_motionSheen"    // brillo que se mueve al inclinar el iPhone
+#define LGK_AURORA         @"LGWA_aurora"         // colores del fondo que cambian lentamente
 #define LGK_MY_BUBBLE      @"LGWA_myBubbleColor"   // hex, "" o "theme"
 #define LGK_OTHER_BUBBLE   @"LGWA_otherBubbleColor"
 #define LGK_FLOAT_BUTTON   @"LGWA_floatingButton"
@@ -71,6 +76,8 @@ FOUNDATION_EXPORT NSArray<NSString *> *LGThemeNames(void);
 /// [arriba, abajo, mancha1, mancha2] para un tema y modo
 FOUNDATION_EXPORT NSArray<UIColor *> *LGThemeColors(NSInteger theme, BOOL dark);
 FOUNDATION_EXPORT UIColor *LGAccentColor(void);
+/// Burbuja redondeada con colita de LiquidWA (r = rectángulo de la burbuja dentro del vidrio)
+FOUNDATION_EXPORT UIBezierPath *LGBubblePathWithTail(CGRect r, CGFloat radius, BOOL right);
 
 // ---- Sistema ----
 FOUNDATION_EXPORT BOOL LGNativeGlassAvailable(void);
@@ -91,6 +98,7 @@ FOUNDATION_EXPORT BOOL LGIsExcluded(UIView *v);
 @property (nonatomic, strong) UIImage *maskImage;       // forma exacta (imagen de la burbuja, con colita)
 @property (nonatomic) CGAffineTransform maskTransform;  // p. ej. imagen espejada
 @property (nonatomic, strong) UIBezierPath *maskPath;   // forma exacta (trazado de la burbuja)
+@property (nonatomic) BOOL gradientTint;                // degradado del tema en lugar de color plano
 - (void)refresh;
 @end
 

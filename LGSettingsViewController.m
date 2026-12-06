@@ -159,12 +159,17 @@ static char kLGRowKey;
     _bubbleIn.tintOverride = LGC(LGK_OTHER_BUBBLE);
     _bubbleOut.tintOverride = LGC(LGK_MY_BUBBLE);
     CGSize inSize = CGSizeMake(190 * s, 34 * s), outSize = CGSizeMake(130 * s, 34 * s);
-    _bubbleIn.frame = CGRectMake(14, 176 + dy, inSize.width, inSize.height);
-    _bubbleOut.frame = CGRectMake(w - 14 - outSize.width, 176 + dy + inSize.height + 8, outSize.width, outSize.height);
+    BOOL tail = LGB(LGK_REPLACE_BUBBLES) && LGB(LGK_BUBBLE_TAIL);
+    CGFloat t = tail ? 8 : 0;
+    _bubbleIn.frame = CGRectMake(14 - t, 176 + dy, inSize.width + t, inSize.height + (tail ? 2 : 0));
+    _bubbleOut.frame = CGRectMake(w - 14 - outSize.width, 176 + dy + inSize.height + 8, outSize.width + t, outSize.height + (tail ? 2 : 0));
+    _bubbleIn.maskPath = tail ? LGBubblePathWithTail(CGRectMake(t, 0, inSize.width, inSize.height), MAX(r, 1), NO) : nil;
+    _bubbleOut.maskPath = tail ? LGBubblePathWithTail(CGRectMake(0, 0, outSize.width, outSize.height), MAX(r, 1), YES) : nil;
+    _bubbleOut.gradientTint = LGB(LGK_BUBBLE_GRADIENT);
     _inLabel.font = [UIFont systemFontOfSize:14 * s];
     _outLabel.font = [UIFont systemFontOfSize:14 * s];
-    _inLabel.frame = CGRectInset(_bubbleIn.frame, 12 * s, 0);
-    _outLabel.frame = CGRectInset(_bubbleOut.frame, 12 * s, 0);
+    _inLabel.frame = CGRectMake(CGRectGetMinX(_bubbleIn.frame) + t + 12 * s, CGRectGetMinY(_bubbleIn.frame), inSize.width - 24 * s, inSize.height);
+    _outLabel.frame = CGRectMake(CGRectGetMinX(_bubbleOut.frame) + 12 * s, CGRectGetMinY(_bubbleOut.frame), outSize.width - 24 * s, outSize.height);
 
     for (UIView *v in @[_card, _chip1, _chip2, _bubbleIn, _bubbleOut]) [v setNeedsLayout];
 }
@@ -266,6 +271,7 @@ static const CGFloat kHeaderCompactH = 186;
             LGPaletteRow(@"Color del vidrio", LGK_TINT, YES),
             LGSwitchRow(@"Bordes brillantes", LGK_BORDERS),
             LGSwitchRow(@"Sombra suave", LGK_SHADOW),
+            LGSwitchRow(@"Brillo que se mueve al inclinar", LGK_MOTION_SHEEN),
         ]),
         LGMakeSection(@"Fondo", @"Al elegir un color superior o inferior se activa el tema Personalizado.", @[
             themes,
@@ -273,12 +279,16 @@ static const CGFloat kHeaderCompactH = 186;
             LGColorWellRow(@"Color inferior", LGK_BG_BOTTOM),
             LGSwitchRow(@"Fondo degradado", LGK_GRADIENT),
             LGSwitchRow(@"Fondo animado", LGK_ANIMATED),
+            LGSwitchRow(@"Colores aurora", LGK_AURORA),
         ]),
-        LGMakeSection(@"Chat", @"El vidrio copia la forma exacta de cada burbuja, con su colita. «Color original» es cuánto se ve el verde/gris de WhatsApp debajo. La muestra «Tema» usa el color del tema del fondo.", @[
+        LGMakeSection(@"Chat", @"Con «Reemplazar colores» se quitan el fondo y la colita de WhatsApp y se usan solo tus colores de LiquidWA, con una colita de vidrio propia. Si lo apagas, «Color original» decide cuánto se ve el color de WhatsApp. La muestra «Tema» sigue el color del fondo.", @[
             LGSwitchRow(@"Burbujas de vidrio", LGK_CHAT_BUBBLES),
+            LGSwitchRow(@"Reemplazar colores de WhatsApp", LGK_REPLACE_BUBBLES),
+            LGSwitchRow(@"Colita de LiquidWA", LGK_BUBBLE_TAIL),
+            LGSwitchRow(@"Degradado en mis burbujas", LGK_BUBBLE_GRADIENT),
             LGSliderRow(@"Tamaño de burbuja", LGK_BUBBLE_SCALE, 0.8, 1.2, YES),
             LGSliderRow(@"Redondeo de burbuja", LGK_BUBBLE_RADIUS, 4, 30, NO),
-            LGSliderRow(@"Color original", LGK_BUBBLE_KEEP, 0, 1, YES),
+            LGSliderRow(@"Color original (sin reemplazar)", LGK_BUBBLE_KEEP, 0, 1, YES),
             LGPaletteRow(@"Mis burbujas", LGK_MY_BUBBLE, YES),
             LGPaletteRow(@"Burbujas recibidas", LGK_OTHER_BUBBLE, YES),
             LGSwitchRow(@"Barra de escribir de vidrio", LGK_CHAT_COMPOSER),
@@ -306,7 +316,7 @@ static const CGFloat kHeaderCompactH = 186;
             LGActionRow(@"Restablecer ajustes", @selector(resetPrefs), YES),
             LGActionRow(@"Reiniciar WhatsApp", @selector(restartApp), YES),
         ]),
-        LGMakeSection(nil, @"LiquidWA 2.2 · Desarrollado por AZA", @[]),
+        LGMakeSection(nil, @"LiquidWA 2.3 · Desarrollado por AZA", @[]),
     ];
 }
 

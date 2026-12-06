@@ -1,6 +1,6 @@
 Package: com.aza.liquidwa
 Name: LiquidWA
-Version: 2.2.0
+Version: 2.3.0
 Architecture: iphoneos-arm
 Description: Vidrio líquido (Liquid Glass) para WhatsApp: chat, burbujas, paletas de colores y más.
 Maintainer: AZA
