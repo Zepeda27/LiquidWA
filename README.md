@@ -1,6 +1,14 @@
-# LiquidWA 2.3 ✨ — Liquid Glass para WhatsApp
+# LiquidWA 2.4 ✨ — Liquid Glass para WhatsApp
 
 Tweak (.dylib) que le da a WhatsApp un estilo de vidrio líquido. Desarrollado por **AZA**.
+
+## Novedades de la 2.4
+
+- Arreglo: en **Novedades** (y cualquier lista larga) las tarjetas ya no se pierden al bajar; WhatsApp no puede repintarlas.
+- **Botón flotante inteligente**: al hacer scroll se aparta al borde y se vuelve transparente, y regresa al parar.
+- **Resaltar chats no leídos**: la tarjeta brilla con el color del tema cuando tiene mensajes sin leer.
+- **Tema OLED**: negro puro con toques de color (ahorra batería en pantallas OLED).
+- **Tema según la hora**: cambia solo durante el día (mañana, tarde, atardecer, noche, madrugada).
 
 ## Novedades de la 2.3
 

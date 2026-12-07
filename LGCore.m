@@ -51,6 +51,9 @@ static NSMutableDictionary<NSString *, UIColor *> *sColorCache;
         LGK_BUBBLE_GRADIENT: @NO,
         LGK_MOTION_SHEEN: @YES,
         LGK_AURORA: @NO,
+        LGK_AUTO_THEME: @NO,
+        LGK_UNREAD_GLOW: @YES,
+        LGK_FLOAT_AUTOHIDE: @YES,
         LGK_BUBBLE_SCALE: @1.0,
         LGK_BUBBLE_RADIUS: @18,
         LGK_BUBBLE_KEEP: @0.35,
@@ -102,8 +105,9 @@ static NSMutableDictionary<NSString *, UIColor *> *sColorCache;
 }
 
 + (NSInteger)theme {
+    if ([sValues[LGK_AUTO_THEME] boolValue]) return LGAutoThemeIndex();
     NSInteger t = [sValues[LGK_THEME] integerValue];
-    return (t < 0 || t > 5) ? 0 : t;
+    return (t < 0 || t > 6) ? 0 : t;
 }
 
 + (NSArray<NSString *> *)excludedKeywords { return sExcluded ?: @[]; }
@@ -188,7 +192,7 @@ NSArray<NSString *> *LGPaletteHexes(void) {
 }
 
 NSArray<NSString *> *LGThemeNames(void) {
-    return @[@"Verde", @"Océano", @"Morado", @"Neutro", @"Atardecer", @"Personalizado"];
+    return @[@"Verde", @"Océano", @"Morado", @"Neutro", @"Atardecer", @"Personalizado", @"OLED"];
 }
 
 static const uint32_t kTop[]        = {0xD4EEDC, 0xD9E8F8, 0xE9DDF7, 0xF2F2F7, 0xFCE1CC};
@@ -208,7 +212,21 @@ static UIColor *LGDarken(UIColor *c, CGFloat factor) {
     return c;
 }
 
+NSInteger LGAutoThemeIndex(void) {
+    NSInteger h = [NSCalendar.currentCalendar component:NSCalendarUnitHour fromDate:NSDate.date];
+    if (h >= 6 && h < 11) return 1;    // mañana: Océano
+    if (h >= 11 && h < 17) return 0;   // tarde: Verde
+    if (h >= 17 && h < 20) return 4;   // atardecer
+    if (h >= 20 && h < 23) return 2;   // noche: Morado
+    return 6;                          // madrugada: OLED
+}
+
 NSArray<UIColor *> *LGThemeColors(NSInteger t, BOOL dark) {
+    if (t == 6) {
+        // OLED: negro puro (ahorra batería) con un toque de color para que el vidrio brille
+        if (dark) return @[UIColor.blackColor, UIColor.blackColor, LGRGB(0x30D5C8), LGRGB(0x5E5CE6)];
+        return @[LGRGB(0x1C1C1E), UIColor.blackColor, LGRGB(0x30D5C8), LGRGB(0x5E5CE6)];
+    }
     if (t == 5) {
         UIColor *top = LGC(LGK_BG_TOP) ?: LGRGB(kTop[0]);
         UIColor *bottom = LGC(LGK_BG_BOTTOM) ?: LGRGB(kBottom[0]);
@@ -222,6 +240,7 @@ NSArray<UIColor *> *LGThemeColors(NSInteger t, BOOL dark) {
 UIColor *LGAccentColor(void) {
     NSInteger t = LGPrefs.theme;
     if (t == 5) return LGC(LGK_BG_BOTTOM) ?: LGRGB(kAccent[0]);
+    if (t == 6) return LGRGB(0x30D5C8);
     return LGRGB(kAccent[t]);
 }
 
@@ -487,6 +506,12 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     }
 }
 
+- (void)setBorderColorOverride:(UIColor *)c {
+    if (c == _borderColorOverride || [c isEqual:_borderColorOverride]) return;
+    _borderColorOverride = c;
+    [self refresh];
+}
+
 - (void)setGradientTint:(BOOL)v {
     if (_gradientTint == v) return;
     _gradientTint = v;
@@ -507,12 +532,6 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     UIMotionEffectGroup *g = [UIMotionEffectGroup new];
     g.motionEffects = @[x, y];
     [_sheenView addMotionEffect:g];
-}
-
-- (void)setSolidTint:(BOOL)v {
-    if (_solidTint == v) return;
-    _solidTint = v;
-    [self refresh];
 }
 
 - (void)setTintOverride:(UIColor *)c {
@@ -556,8 +575,6 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     if (color) {
         base = color;
         a = native ? opacity * 0.45 : 0.18 + opacity * 0.6;
-        // Burbujas con «Reemplazar colores»: el color se ve de verdad (antes casi transparente)
-        if (self.solidTint) a = 0.62 + opacity * 0.33;
     } else {
         base = dark ? UIColor.blackColor : UIColor.whiteColor;
         a = opacity * 0.85;
@@ -582,6 +599,10 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     [self updateMotion];
     self.layer.borderWidth = (LGB(LGK_BORDERS) && ![self isShaped]) ? 0.75 : 0;
     self.layer.borderColor = [UIColor colorWithWhite:1 alpha:dark ? 0.16 : 0.55].CGColor;
+    if (self.borderColorOverride && ![self isShaped]) {
+        self.layer.borderWidth = 1.3;
+        self.layer.borderColor = [self.borderColorOverride colorWithAlphaComponent:0.85].CGColor;
+    }
     _lastRadius = -1;
 }
 
@@ -665,6 +686,13 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     _glass.highlighted = highlighted;
 }
 
+- (void)setGlow:(BOOL)glow {
+    if (_glow == glow) return;
+    _glow = glow;
+    _glass.borderColorOverride = glow ? LGAccentColor() : nil;
+    [self setNeedsLayout];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat sp = LGF(LGK_SPACING);
@@ -673,12 +701,13 @@ static const CACornerMask kAllCorners = kCALayerMinXMinYCorner | kCALayerMaxXMin
     [_glass setNeedsLayout];
 
     // Sombra suave fuera del vidrio
-    BOOL shadow = LGB(LGK_SHADOW) && !self.capsule && !self.highlighted;
-    self.layer.shadowOpacity = shadow ? 0.12 : 0;
+    BOOL shadow = (LGB(LGK_SHADOW) || self.glow) && !self.capsule && !self.highlighted;
+    self.layer.shadowOpacity = shadow ? (self.glow ? 0.45 : 0.12) : 0;
+    if (self.glow) _glass.borderColorOverride = LGAccentColor();   // sigue al tema
     if (shadow) {
         CGFloat rad = MIN(LGF(LGK_RADIUS), r.size.height / 2);
-        self.layer.shadowColor = UIColor.blackColor.CGColor;
-        self.layer.shadowRadius = 10;
+        self.layer.shadowColor = (self.glow ? LGAccentColor() : UIColor.blackColor).CGColor;
+        self.layer.shadowRadius = self.glow ? 12 : 10;
         self.layer.shadowOffset = CGSizeMake(0, 4);
         self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:rad].CGPath;
     }

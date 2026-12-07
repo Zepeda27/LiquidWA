@@ -36,6 +36,9 @@
 #define LGK_BUBBLE_GRADIENT @"LGWA_bubbleGradient" // degradado del tema en mis burbujas
 #define LGK_MOTION_SHEEN   @"LGWA_motionSheen"    // brillo que se mueve al inclinar el iPhone
 #define LGK_AURORA         @"LGWA_aurora"         // colores del fondo que cambian lentamente
+#define LGK_AUTO_THEME     @"LGWA_autoTheme"      // tema según la hora del día
+#define LGK_UNREAD_GLOW    @"LGWA_unreadGlow"     // resaltar chats con mensajes sin leer
+#define LGK_FLOAT_AUTOHIDE @"LGWA_floatAutoHide"  // el botón flotante se aparta al hacer scroll
 #define LGK_MY_BUBBLE      @"LGWA_myBubbleColor"   // hex, "" o "theme"
 #define LGK_OTHER_BUBBLE   @"LGWA_otherBubbleColor"
 #define LGK_FLOAT_BUTTON   @"LGWA_floatingButton"
@@ -76,6 +79,8 @@ FOUNDATION_EXPORT NSArray<NSString *> *LGThemeNames(void);
 /// [arriba, abajo, mancha1, mancha2] para un tema y modo
 FOUNDATION_EXPORT NSArray<UIColor *> *LGThemeColors(NSInteger theme, BOOL dark);
 FOUNDATION_EXPORT UIColor *LGAccentColor(void);
+/// Tema que corresponde a la hora actual (mañana, tarde, atardecer, noche)
+FOUNDATION_EXPORT NSInteger LGAutoThemeIndex(void);
 /// Burbuja redondeada con colita de LiquidWA (r = rectángulo de la burbuja dentro del vidrio)
 FOUNDATION_EXPORT UIBezierPath *LGBubblePathWithTail(CGRect r, CGFloat radius, BOOL right);
 
@@ -99,7 +104,7 @@ FOUNDATION_EXPORT BOOL LGIsExcluded(UIView *v);
 @property (nonatomic) CGAffineTransform maskTransform;  // p. ej. imagen espejada
 @property (nonatomic, strong) UIBezierPath *maskPath;   // forma exacta (trazado de la burbuja)
 @property (nonatomic) BOOL gradientTint;                // degradado del tema en lugar de color plano
-@property (nonatomic) BOOL solidTint;                   // burbujas: el color elegido se ve fuerte (reemplaza al de WhatsApp)
+@property (nonatomic, strong) UIColor *borderColorOverride; // borde de color (chats no leídos)
 - (void)refresh;
 @end
 
@@ -107,6 +112,7 @@ FOUNDATION_EXPORT BOOL LGIsExcluded(UIView *v);
 @interface LGCardBackgroundView : UIView
 @property (nonatomic) BOOL capsule;
 @property (nonatomic) BOOL highlighted;
+@property (nonatomic) BOOL glow;        // chat con mensajes sin leer
 @end
 
 /// Fondo degradado con manchas de color (opcionalmente animadas).

@@ -1,4 +1,4 @@
-// LiquidWA 2.4 — Liquid Glass para WhatsApp
+// LiquidWA 2.0 — Liquid Glass para WhatsApp
 // Por AZA
 //
 // No depende de clases internas de WhatsApp (cambian en cada versión):
@@ -19,6 +19,8 @@ static char kLGListStyledKey, kLGOrigBgKey, kLGOrigSepKey, kLGInsetKey, kLGTabGl
             kLGComposerGlassKey, kLGHiddenByUsKey, kLGGroupedGlassKey;
 
 static BOOL sSettingsVisible;
+static char kLGCardFlagKey;   // la celda es una tarjeta de LiquidWA: no dejar que WhatsApp la repinte
+static void LGFloatingScrollActivity(void);
 
 #pragma mark - Utilidades
 
@@ -205,26 +207,6 @@ static void LGHideSeparatorViews(UIView *v) {
     }
 }
 
-static char kLGOrigBgViewKey;
-
-// Antes solo se aceptaban listas sin backgroundView; Novedades trae uno propio
-// (vacío o de color liso) y por eso se quedaba sin fondo ni tarjetas.
-static BOOL LGCanReplaceBackgroundView(UIScrollView *sv) {
-    UIView *bv = [(id)sv backgroundView];
-    if (!bv) return YES;
-    if ([bv isKindOfClass:LGBackdropView.class]) return NO;
-    // Fondo de pantalla con imagen (p. ej. dentro del chat): no se toca
-    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:bv];
-    for (int i = 0; i < 40 && queue.count; i++) {
-        UIView *v = queue.firstObject;
-        [queue removeObjectAtIndex:0];
-        if ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) return NO;
-        if (v.layer.contents) return NO;
-        [queue addObjectsFromArray:v.subviews];
-    }
-    return YES;
-}
-
 static void LGStyleList(UIScrollView *sv) {
     BOOL chat = LGIsChatList(sv);
     BOOL want = LGB(LGK_ENABLED) && LGB(LGK_GRADIENT) && (!chat || LGB(LGK_CHAT_BG));
@@ -232,18 +214,15 @@ static void LGStyleList(UIScrollView *sv) {
 
     if (!want && styled) {
         objc_setAssociatedObject(sv, &kLGListStyledKey, nil, LGRetain);
-        if ([[(id)sv backgroundView] isKindOfClass:LGBackdropView.class])
-            [(id)sv setBackgroundView:objc_getAssociatedObject(sv, &kLGOrigBgViewKey)];
-        objc_setAssociatedObject(sv, &kLGOrigBgViewKey, nil, LGRetain);
+        if ([[(id)sv backgroundView] isKindOfClass:LGBackdropView.class]) [(id)sv setBackgroundView:nil];
         sv.backgroundColor = objc_getAssociatedObject(sv, &kLGOrigBgKey);
         styled = NO;
-    } else if (want && !styled && sv.window && LGCanReplaceBackgroundView(sv) && !LGIsExcluded(sv)) {
+    } else if (want && !styled && sv.window && [(id)sv backgroundView] == nil && !LGIsExcluded(sv)) {
         // Listas a pantalla completa, opacas o transparentes (p. ej. Novedades)
         BOOL fullWidth = sv.bounds.size.width >= sv.window.bounds.size.width * 0.9;
         BOOL eligible = chat || (fullWidth && LGIsVerticalList(sv));
         if (eligible) {
             objc_setAssociatedObject(sv, &kLGOrigBgKey, sv.backgroundColor ?: UIColor.clearColor, LGRetain);
-            objc_setAssociatedObject(sv, &kLGOrigBgViewKey, [(id)sv backgroundView], LGRetain);
             objc_setAssociatedObject(sv, &kLGListStyledKey, @YES, LGRetain);
             sv.backgroundColor = UIColor.clearColor;
             [(id)sv setBackgroundView:[[LGBackdropView alloc] initWithFrame:sv.bounds]];
@@ -254,6 +233,7 @@ static void LGStyleList(UIScrollView *sv) {
     if ([sv isKindOfClass:UITableView.class]) LGStyleSeparators((UITableView *)sv);
     if (styled && !chat && LGB(LGK_CARDS) && [sv isKindOfClass:UICollectionView.class]) LGHideSeparatorViews(sv);
     if (chat) LGStyleChatChrome(sv);
+    if (sv.isDragging || sv.isDecelerating) LGFloatingScrollActivity();
 }
 
 static UIColor *LGFilterListBackground(UIScrollView *sv, UIColor *c) {
@@ -366,116 +346,6 @@ static void LGFadeShape(CAShapeLayer *l, CGFloat keep) {
     CGColorRelease(c);
 }
 
-#pragma mark Todas las capas de color de la burbuja (2.4)
-
-// WhatsApp a veces pinta el verde/gris en una capa interna (no en la vista que
-// detectamos). Aquí se buscan todas las capas que cubren la burbuja y se atenúan.
-static char kLGFillsKey, kLGOrigLayerBgKey, kLGSetLayerBgKey;
-
-static void LGRestoreLayerBg(CALayer *l) {
-    if (!l) return;
-    id orig = objc_getAssociatedObject(l, &kLGOrigLayerBgKey);
-    if (orig) l.backgroundColor = (__bridge CGColorRef)orig;
-    objc_setAssociatedObject(l, &kLGOrigLayerBgKey, nil, LGRetain);
-    objc_setAssociatedObject(l, &kLGSetLayerBgKey, nil, LGRetain);
-}
-
-static void LGFadeLayerBg(CALayer *l, CGFloat keep) {
-    id set = objc_getAssociatedObject(l, &kLGSetLayerBgKey);
-    id orig = objc_getAssociatedObject(l, &kLGOrigLayerBgKey);
-    if (!orig || !set || !l.backgroundColor || !CGColorEqualToColor((__bridge CGColorRef)set, l.backgroundColor)) {
-        if (!l.backgroundColor) return;
-        orig = (__bridge id)l.backgroundColor;   // WhatsApp lo cambió: nuevo original
-        objc_setAssociatedObject(l, &kLGOrigLayerBgKey, orig, LGRetain);
-    }
-    CGColorRef o = (__bridge CGColorRef)orig;
-    CGColorRef c = CGColorCreateCopyWithAlpha(o, CGColorGetAlpha(o) * keep);
-    l.backgroundColor = c;
-    objc_setAssociatedObject(l, &kLGSetLayerBgKey, (__bridge id)c, LGRetain);
-    CGColorRelease(c);
-}
-
-static void LGRestoreFills(UIView *cell) {
-    NSArray<LGWeakBox *> *list = objc_getAssociatedObject(cell, &kLGFillsKey);
-    for (LGWeakBox *b in list) {
-        CALayer *l = b.obj;
-        if (!l) continue;
-        if ([l isKindOfClass:CAShapeLayer.class]) LGRestoreFadeShape((CAShapeLayer *)l);
-        LGRestoreLayerBg(l);
-    }
-    objc_setAssociatedObject(cell, &kLGFillsKey, nil, LGRetain);
-}
-
-static BOOL LGLayerIsText(CALayer *l) {
-    id d = l.delegate;
-    return [d isKindOfClass:UILabel.class] || [d isKindOfClass:UITextView.class] ||
-           [d isKindOfClass:LGGlassView.class] ||
-           ([d isKindOfClass:UIImageView.class] && !LGIsStretchable(((UIImageView *)d).image) && ((UIImageView *)d).image);
-}
-
-static BOOL LGLayerHasColor(CALayer *l) {
-    // Ya atenuada por nosotros: sigue contando (si no, parpadea)
-    if (objc_getAssociatedObject(l, &kLGOrigLayerBgKey) || objc_getAssociatedObject(l, &kLGOrigFillKey)) return YES;
-    if (l.backgroundColor && CGColorGetAlpha(l.backgroundColor) > 0.02) return YES;
-    if ([l isKindOfClass:CAShapeLayer.class]) {
-        CAShapeLayer *s = (CAShapeLayer *)l;
-        return s.path && s.fillColor && CGColorGetAlpha(s.fillColor) > 0.02;
-    }
-    return NO;
-}
-
-// ¿La capa cubre casi toda la burbuja? (así no se tocan fotos, iconos ni la hora)
-static BOOL LGLayerCovers(CALayer *l, CALayer *ref, CGSize size) {
-    CGRect f = [ref convertRect:l.bounds fromLayer:l];
-    if ([l isKindOfClass:CAShapeLayer.class] && ((CAShapeLayer *)l).path)
-        f = [ref convertRect:CGPathGetBoundingBox(((CAShapeLayer *)l).path) fromLayer:l];
-    return f.size.width >= size.width * 0.8 && f.size.height >= size.height * 0.8 &&
-           f.size.width <= size.width * 1.25 + 12 && f.size.height <= size.height * 1.25 + 12;
-}
-
-static void LGCollectFills(CALayer *layer, CALayer *ref, CGSize size, int depth, NSSet *skip, NSMutableArray *out) {
-    if (layer.hidden || LGLayerIsText(layer)) return;
-    if (![skip containsObject:layer] && LGLayerHasColor(layer) && LGLayerCovers(layer, ref, size)) [out addObject:layer];
-    if (depth >= 5) return;
-    for (CALayer *l in layer.sublayers) LGCollectFills(l, ref, size, depth + 1, skip, out);
-}
-
-static void LGFadeAllFills(UIView *cell, UIView *bubble, UIView *shapeView, UIView *glass, NSSet *skip, CGFloat keep) {
-    NSMutableArray<CALayer *> *found = [NSMutableArray array];
-    CGSize size = shapeView.bounds.size;
-    LGCollectFills(bubble.layer, shapeView.layer, size, 0, skip, found);
-    // Fondos hermanos del mismo tamaño (a veces el color está al lado, no dentro)
-    UIView *parent = shapeView.superview;
-    for (UIView *s in parent.subviews) {
-        if (s == shapeView || s == bubble || s == glass || s.hidden || LGViewHasText(s, 0)) continue;
-        CGRect a = s.frame, b = shapeView.frame;
-        if (fabs(a.origin.x - b.origin.x) > 8 || fabs(a.origin.y - b.origin.y) > 8 ||
-            fabs(a.size.width - b.size.width) > 16 || fabs(a.size.height - b.size.height) > 16) continue;
-        LGCollectFills(s.layer, shapeView.layer, size, 0, skip, found);
-    }
-
-    // Restaurar lo que ya no está en la burbuja (celda reutilizada)
-    NSMutableArray<LGWeakBox *> *old = objc_getAssociatedObject(cell, &kLGFillsKey);
-    NSMutableArray<LGWeakBox *> *now = [NSMutableArray array];
-    for (LGWeakBox *bx in old) {
-        CALayer *l = bx.obj;
-        if (!l) continue;
-        if ([found containsObject:l]) [now addObject:bx];
-        else {
-            if ([l isKindOfClass:CAShapeLayer.class]) LGRestoreFadeShape((CAShapeLayer *)l);
-            LGRestoreLayerBg(l);
-        }
-    }
-    for (CALayer *l in found) {
-        BOOL known = NO;
-        for (LGWeakBox *bx in now) if (bx.obj == l) { known = YES; break; }
-        if (!known) { LGWeakBox *bx = [LGWeakBox new]; bx.obj = l; [now addObject:bx]; }
-        if ([l isKindOfClass:CAShapeLayer.class] && ((CAShapeLayer *)l).fillColor) LGFadeShape((CAShapeLayer *)l, keep);
-        if (l.backgroundColor) LGFadeLayerBg(l, keep);
-    }
-    objc_setAssociatedObject(cell, &kLGFillsKey, now, LGRetain);
-}
-
 #pragma mark Colita de WhatsApp
 
 static char kLGTailsKey, kLGTailOrigKey;
@@ -569,7 +439,6 @@ static void LGClearBubbleCell(UIView *cell) {
     LGWeakBox *fs = objc_getAssociatedObject(cell, &kLGFadeShapeKey);
     LGRestoreFadeShape(fs.obj); fs.obj = nil;
     LGRestoreTails(cell);
-    LGRestoreFills(cell);
     LGWeakBox *box = objc_getAssociatedObject(cell, &kLGBubbleViewKey);
     box.obj = nil;
     UIView *content = [(id)cell contentView];
@@ -682,7 +551,6 @@ static void LGStyleBubbleCell(UIView *cell) {
     g.fixedRadius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
     g.tintOverride = LGC(mine ? LGK_MY_BUBBLE : LGK_OTHER_BUBBLE);
     g.gradientTint = mine && LGB(LGK_BUBBLE_GRADIENT);
-    g.solidTint = replace;
 
     // ---- Color de WhatsApp: reemplazado (0) o atenuado ----
     CGFloat keep = replace ? 0 : LGF(LGK_BUBBLE_KEEP);
@@ -696,13 +564,6 @@ static void LGStyleBubbleCell(UIView *cell) {
     if (fillShape) LGFadeShape(fillShape, keep);
     if (replace && fadeView && fadeView != bubble) LGClearIfNeutral(bubble);
 
-    // Cualquier otra capa con el verde/gris de WhatsApp dentro o al lado de la burbuja
-    NSMutableSet *skip = [NSMutableSet set];
-    if (fadeView) [skip addObject:fadeView.layer];
-    if (fillShape) [skip addObject:fillShape];
-    if (replace || keep < 0.99) LGFadeAllFills(cell, bubble, shapeView, g, skip, keep);
-    else LGRestoreFills(cell);
-
     // ---- Tamaño (anclado a su lado para no salirse de la pantalla) ----
     CGFloat s = LGF(LGK_BUBBLE_SCALE);
     CATransform3D tr = CATransform3DIdentity;
@@ -711,6 +572,35 @@ static void LGStyleBubbleCell(UIView *cell) {
         tr = CATransform3DMakeAffineTransform(CGAffineTransformMake(s, 0, 0, s, tx, 0));
     }
     if (!CATransform3DEqualToTransform(content.layer.sublayerTransform, tr)) content.layer.sublayerTransform = tr;
+}
+
+#pragma mark - Chats no leídos
+
+static UIColor *LGViewFill(UIView *v) {
+    if (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > 0.5) return v.backgroundColor;
+    if (v.layer.backgroundColor && CGColorGetAlpha(v.layer.backgroundColor) > 0.5) return [UIColor colorWithCGColor:v.layer.backgroundColor];
+    return nil;
+}
+
+// Insignia redonda con un número (1, 2, 99…) y color vivo = chat con mensajes sin leer
+static BOOL LGHasUnreadBadge(UIView *v, int depth) {
+    static NSCharacterSet *notDigits;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ notDigits = NSCharacterSet.decimalDigitCharacterSet.invertedSet; });
+    for (UIView *s in v.subviews) {
+        if (s.hidden || s.alpha < 0.05) continue;
+        if ([s isKindOfClass:UILabel.class]) {
+            NSString *t = ((UILabel *)s).text;
+            if (t.length && t.length <= 3 && [t rangeOfCharacterFromSet:notDigits].location == NSNotFound) {
+                for (UIView *bg in @[s, s.superview ?: s]) {
+                    UIColor *fill = LGViewFill(bg);
+                    if (fill && !LGColorIsNeutral(fill) && bg.bounds.size.width <= 40 && bg.bounds.size.height <= 30) return YES;
+                }
+            }
+        }
+        if (depth < 5 && LGHasUnreadBadge(s, depth + 1)) return YES;
+    }
+    return NO;
 }
 
 #pragma mark - Celdas (tarjetas, cápsulas y ajustes)
@@ -728,10 +618,7 @@ static UIScrollView *LGListForCell(UIView *cell) {
 static LGCellKind LGKindForCell(UIView *cell, UIScrollView *list) {
     if (!list || LGIsExcluded(list) || LGIsExcluded(cell)) return LGCellNone;
     CGSize cs = cell.bounds.size, ls = list.bounds.size;
-    // Antes las listas transparentes (Novedades) quedaban fuera: ahora vale cualquier
-    // lista a pantalla completa, aunque no tenga fondo.
-    BOOL fullWidth = list.window && ls.width >= list.window.bounds.size.width * 0.9;
-    BOOL opaqueList = LGListIsStyled(list) || LGColorIsOpaque(list.backgroundColor) || fullWidth;
+    BOOL opaqueList = LGListIsStyled(list) || LGColorIsOpaque(list.backgroundColor);
 
     if ([list isKindOfClass:UITableView.class]) {
         if (((UITableView *)list).style != UITableViewStylePlain)
@@ -801,108 +688,47 @@ static void LGStyleGroupedCell(UIView *cellView) {
     }
 }
 
-// ---- Tarjeta de vidrio de la celda (2.4) ----
-// Las celdas modernas (listas de iOS 14+, SwiftUI) usan backgroundConfiguration y
-// lo vuelven a poner en cada cambio de estado, borrando el backgroundView. Por eso
-// solo se veía el vidrio en la fila seleccionada. Ahora la tarjeta va dentro de la
-// configuración y se vuelve a meter cada vez que WhatsApp la cambia.
-static char kLGCardViewKey, kLGCardSelKey;
-
-static LGCardBackgroundView *LGCardFor(id cell) {
-    return objc_getAssociatedObject(cell, &kLGCardViewKey);
-}
-
-static UIBackgroundConfiguration *LGConfigWithCard(id cell, UIBackgroundConfiguration *bc) {
-    LGCardBackgroundView *card = LGCardFor(cell);
-    if (!card || !bc) return bc;
-    if (bc.customView == card && CGColorGetAlpha((bc.backgroundColor ?: UIColor.clearColor).CGColor) < 0.01) return bc;
-    UIBackgroundConfiguration *c = [bc copy];
-    c.customView = card;
-    c.backgroundColor = UIColor.clearColor;
-    c.visualEffect = nil;
-    c.strokeWidth = 0;
-    c.cornerRadius = 0;
-    c.backgroundInsets = NSDirectionalEdgeInsetsZero;
-    return c;
-}
-
-static void LGUpdateCardState(id cell) {
-    LGCardBackgroundView *card = LGCardFor(cell);
-    if (!card) return;
-    BOOL on = [cell isHighlighted] || [cell isSelected];
-    if (card.highlighted != on) card.highlighted = on;
-}
-
-static void LGInstallCard(id cell, BOOL chip) {
-    LGCardBackgroundView *card = LGCardFor(cell);
-    if (!card) {
-        card = [LGCardBackgroundView new];
-        objc_setAssociatedObject(cell, &kLGCardViewKey, card, LGRetain);
-    }
-    card.capsule = chip;
-
-    UIBackgroundConfiguration *bc = [cell respondsToSelector:@selector(backgroundConfiguration)] ? [cell backgroundConfiguration] : nil;
-    if (bc) {
-        UIBackgroundConfiguration *nc = LGConfigWithCard(cell, bc);
-        if (nc != bc) [cell setBackgroundConfiguration:nc];
-    } else if ([cell backgroundView] != card) {
-        [cell setBackgroundView:card];
-    }
-    // Sin el gris de selección del sistema: la tarjeta se ilumina sola
-    if (!objc_getAssociatedObject(cell, &kLGCardSelKey)) {
-        UIView *clear = [UIView new];
-        clear.backgroundColor = UIColor.clearColor;
-        objc_setAssociatedObject(cell, &kLGCardSelKey, clear, LGRetain);
-    }
-    UIView *sel = objc_getAssociatedObject(cell, &kLGCardSelKey);
-    if ([cell selectedBackgroundView] != sel) [cell setSelectedBackgroundView:sel];
-    LGUpdateCardState(cell);
-}
-
-static void LGRemoveCard(id cell) {
-    LGCardBackgroundView *card = LGCardFor(cell);
-    // Tarjetas de la versión anterior (2.3)
-    if (!card && [[cell backgroundView] isKindOfClass:LGCardBackgroundView.class]) {
-        [cell setBackgroundView:nil];
-        if ([[cell selectedBackgroundView] isKindOfClass:LGCardBackgroundView.class]) [cell setSelectedBackgroundView:nil];
-        return;
-    }
-    if (!card) return;
-    objc_setAssociatedObject(cell, &kLGCardViewKey, nil, LGRetain);
-    if ([cell backgroundView] == card) [cell setBackgroundView:nil];
-    if ([cell respondsToSelector:@selector(backgroundConfiguration)]) {
-        UIBackgroundConfiguration *bc = [cell backgroundConfiguration];
-        if (bc.customView == card) {
-            UIBackgroundConfiguration *c = [bc copy];
-            c.customView = nil;
-            c.backgroundColor = nil;
-            [cell setBackgroundConfiguration:c];
-        }
-    }
-    if ([cell selectedBackgroundView] == objc_getAssociatedObject(cell, &kLGCardSelKey)) [cell setSelectedBackgroundView:nil];
-    [card removeFromSuperview];
-    objc_setAssociatedObject(cell, &kLGInsetKey, nil, LGRetain);
-}
-
 static void LGStyleCell(UIView *cellView) {
     id cell = cellView;
     UIScrollView *list = LGListForCell(cellView);
 
     // Celdas del chat → burbujas de vidrio
-    if (list && LGIsChatList(list)) { LGRemoveCard(cell); LGStyleBubbleCell(cellView); return; }
+    if (list && LGIsChatList(list)) { LGStyleBubbleCell(cellView); return; }
     if (objc_getAssociatedObject(cell, &kLGBubbleGlassKey)) LGClearBubbleCell(cellView);
 
+    BOOL ours = [[cell backgroundView] isKindOfClass:LGCardBackgroundView.class];
     LGCellKind kind = LGB(LGK_ENABLED) ? LGKindForCell(cellView, list) : LGCellNone;
 
     if (kind != LGCellGrouped) LGUnstyleGroupedCell(cellView);
     if (kind == LGCellNone || kind == LGCellGrouped) {
-        LGRemoveCard(cell);
+        objc_setAssociatedObject(cell, &kLGCardFlagKey, nil, LGRetain);
+        if (ours) {
+            [cell setBackgroundView:nil];
+            if ([[cell selectedBackgroundView] isKindOfClass:LGCardBackgroundView.class]) [cell setSelectedBackgroundView:nil];
+            objc_setAssociatedObject(cell, &kLGInsetKey, nil, LGRetain);
+        }
         if (kind == LGCellGrouped) LGStyleGroupedCell(cellView);
         return;
     }
 
     BOOL chip = (kind == LGCellChip);
-    LGInstallCard(cell, chip);
+    if (!ours) {
+        if ([cell respondsToSelector:@selector(setAutomaticallyUpdatesBackgroundConfiguration:)]) {
+            [cell setAutomaticallyUpdatesBackgroundConfiguration:NO];
+            [cell setBackgroundConfiguration:nil];
+        }
+        LGCardBackgroundView *bg = [LGCardBackgroundView new];
+        LGCardBackgroundView *sel = [LGCardBackgroundView new];
+        sel.highlighted = YES;
+        [cell setBackgroundView:bg];
+        [cell setSelectedBackgroundView:sel];
+    }
+    objc_setAssociatedObject(cell, &kLGCardFlagKey, chip ? nil : @YES, LGRetain);
+    LGCardBackgroundView *cardBg = (LGCardBackgroundView *)[cell backgroundView];
+    cardBg.capsule = chip;
+    cardBg.glow = !chip && LGB(LGK_UNREAD_GLOW) && LGHasUnreadBadge([cell contentView], 0);
+    id sel = [cell selectedBackgroundView];
+    if ([sel isKindOfClass:LGCardBackgroundView.class]) ((LGCardBackgroundView *)sel).capsule = chip;
 
     LGClearIfNeutral(cellView);
     if (!chip) LGHideSeparatorViews(cellView);
@@ -1018,6 +844,30 @@ static void LGStyleSearchField(UITextField *tf) {
 @implementation LGFloatingButton {
     LGGlassView *_glass;
     UIImageView *_icon;
+    BOOL _tucked, _dragging;
+    NSUInteger _token;
+}
+
+// Al hacer scroll el botón se aparta hacia el borde y se vuelve casi transparente
+- (void)setTucked:(BOOL)tucked {
+    if (_tucked == tucked) return;
+    _tucked = tucked;
+    CGFloat dx = self.center.x < CGRectGetMidX(self.superview.bounds) ? -30 : 30;
+    [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0.4
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        self.alpha = tucked ? 0.35 : 1;
+        self.transform = tucked ? CGAffineTransformScale(CGAffineTransformMakeTranslation(dx, 0), 0.85, 0.85) : CGAffineTransformIdentity;
+    } completion:nil];
+}
+
+- (void)scrollActivity {
+    if (!LGB(LGK_FLOAT_AUTOHIDE) || _dragging) return;
+    NSUInteger token = ++_token;
+    [self setTucked:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (token == self->_token) [self setTucked:NO];
+    });
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1085,10 +935,18 @@ static void LGStyleSearchField(UITextField *tf) {
 
 - (void)pan:(UIPanGestureRecognizer *)g {
     UIView *sv = self.superview;
+    if (g.state == UIGestureRecognizerStateBegan) {
+        _dragging = YES;
+        _token++;
+        _tucked = NO;
+        self.alpha = 1;
+        self.transform = CGAffineTransformIdentity;
+    }
     CGPoint t = [g translationInView:sv];
     self.center = CGPointMake(self.center.x + t.x, self.center.y + t.y);
     [g setTranslation:CGPointZero inView:sv];
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        _dragging = NO;
         CGRect area = [self allowedArea];
         CGFloat fx = self.center.x < CGRectGetMidX(sv.bounds) ? 0 : 1;   // se pega al borde más cercano
         CGFloat fy = MIN(MAX((self.center.y - area.origin.y) / MAX(area.size.height, 1), 0), 1);
@@ -1102,6 +960,15 @@ static void LGStyleSearchField(UITextField *tf) {
 @end
 
 static char kLGFloatKey;
+static __weak LGFloatingButton *sFloatButton;
+
+static void LGFloatingScrollActivity(void) {
+    static CFAbsoluteTime last;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - last < 0.15) return;
+    last = now;
+    [sFloatButton scrollActivity];
+}
 
 static void LGUpdateFloatingButton(UIWindow *w) {
     if (!objc_getAssociatedObject(w, &kLGGestureKey) || !w.isKeyWindow || !w.rootViewController) return;
@@ -1114,6 +981,7 @@ static void LGUpdateFloatingButton(UIWindow *w) {
         b = [LGFloatingButton new];
         objc_setAssociatedObject(w, &kLGFloatKey, b, LGRetain);
     }
+    sFloatButton = b;
     if (b.superview != w) { [w addSubview:b]; [b placeFromPrefs]; }
     else if (w.subviews.lastObject != b) [w bringSubviewToFront:b];
     b.hidden = sSettingsVisible;
@@ -1202,15 +1070,6 @@ static void LGRefreshAll(void) {
 - (void)setBackgroundColor:(UIColor *)color {
     %orig(LGFilterListBackground(self, color));
 }
-- (void)setBackgroundView:(UIView *)v {
-    // Si WhatsApp pone su fondo después, se guarda y se mantiene el del tema
-    if (LGListIsStyled(self) && v && ![v isKindOfClass:LGBackdropView.class]) {
-        objc_setAssociatedObject(self, &kLGOrigBgViewKey, v, LGRetain);
-        if ([self.backgroundView isKindOfClass:LGBackdropView.class]) return;
-        v = [[LGBackdropView alloc] initWithFrame:self.bounds];
-    }
-    %orig(v);
-}
 - (void)setSeparatorStyle:(UITableViewCellSeparatorStyle)style {
     if (objc_getAssociatedObject(self, &kLGOrigSepKey) && style != UITableViewCellSeparatorStyleNone) {
         objc_setAssociatedObject(self, &kLGOrigSepKey, @(style), LGRetain);
@@ -1228,32 +1087,30 @@ static void LGRefreshAll(void) {
 - (void)setBackgroundColor:(UIColor *)color {
     %orig(LGFilterListBackground(self, color));
 }
-- (void)setBackgroundView:(UIView *)v {
-    // Si WhatsApp pone su fondo después, se guarda y se mantiene el del tema
-    if (LGListIsStyled(self) && v && ![v isKindOfClass:LGBackdropView.class]) {
-        objc_setAssociatedObject(self, &kLGOrigBgViewKey, v, LGRetain);
-        if ([self.backgroundView isKindOfClass:LGBackdropView.class]) return;
-        v = [[LGBackdropView alloc] initWithFrame:self.bounds];
-    }
-    %orig(v);
-}
 %end
 
+// Si la celda es una tarjeta de LiquidWA, se ignoran los fondos que WhatsApp
+// vuelve a poner al reutilizarla (por eso al bajar en Novedades se perdían)
 %hook UITableViewCell
 - (void)layoutSubviews {
     %orig;
     LGStyleCell(self);
 }
-- (void)setBackgroundConfiguration:(UIBackgroundConfiguration *)bc {
-    %orig(LGConfigWithCard(self, bc));
-}
-- (void)setHighlighted:(BOOL)h animated:(BOOL)a {
+- (void)setBackgroundConfiguration:(id)config {
+    if (config && objc_getAssociatedObject(self, &kLGCardFlagKey)) { [self setNeedsLayout]; return; }
     %orig;
-    LGUpdateCardState(self);
 }
-- (void)setSelected:(BOOL)s animated:(BOOL)a {
+- (void)setAutomaticallyUpdatesBackgroundConfiguration:(BOOL)v {
+    %orig(objc_getAssociatedObject(self, &kLGCardFlagKey) ? NO : v);
+}
+- (void)setBackgroundView:(UIView *)v {
+    if (v && objc_getAssociatedObject(self, &kLGCardFlagKey) &&
+        ![v isKindOfClass:LGCardBackgroundView.class] && ![v isKindOfClass:LGGlassView.class]) { [self setNeedsLayout]; return; }
     %orig;
-    LGUpdateCardState(self);
+}
+- (void)setBackgroundColor:(UIColor *)c {
+    if (objc_getAssociatedObject(self, &kLGCardFlagKey) && LGColorIsOpaque(c) && LGColorIsNeutral(c)) c = UIColor.clearColor;
+    %orig(c);
 }
 %end
 
@@ -1262,16 +1119,21 @@ static void LGRefreshAll(void) {
     %orig;
     LGStyleCell(self);
 }
-- (void)setBackgroundConfiguration:(UIBackgroundConfiguration *)bc {
-    %orig(LGConfigWithCard(self, bc));
-}
-- (void)setHighlighted:(BOOL)h {
+- (void)setBackgroundConfiguration:(id)config {
+    if (config && objc_getAssociatedObject(self, &kLGCardFlagKey)) { [self setNeedsLayout]; return; }
     %orig;
-    LGUpdateCardState(self);
 }
-- (void)setSelected:(BOOL)s {
+- (void)setAutomaticallyUpdatesBackgroundConfiguration:(BOOL)v {
+    %orig(objc_getAssociatedObject(self, &kLGCardFlagKey) ? NO : v);
+}
+- (void)setBackgroundView:(UIView *)v {
+    if (v && objc_getAssociatedObject(self, &kLGCardFlagKey) &&
+        ![v isKindOfClass:LGCardBackgroundView.class] && ![v isKindOfClass:LGGlassView.class]) { [self setNeedsLayout]; return; }
     %orig;
-    LGUpdateCardState(self);
+}
+- (void)setBackgroundColor:(UIColor *)c {
+    if (objc_getAssociatedObject(self, &kLGCardFlagKey) && LGColorIsOpaque(c) && LGColorIsNeutral(c)) c = UIColor.clearColor;
+    %orig(c);
 }
 %end
 
@@ -1364,6 +1226,16 @@ static void LGRefreshAll(void) {
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserverForName:LGPrefsChangedNotification object:nil queue:NSOperationQueue.mainQueue
                     usingBlock:^(NSNotification *n) { LGRefreshAll(); }];
+        // Tema según la hora: revisar cada 5 minutos si cambió la franja del día
+        static NSInteger lastAuto = -1;
+        lastAuto = LGAutoThemeIndex();
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(NSTimer *t) {
+            NSInteger now = LGAutoThemeIndex();
+            if (now != lastAuto) {
+                lastAuto = now;
+                if (LGB(LGK_AUTO_THEME)) { [LGPrefs reload]; [LGPrefs notifyChanged]; }
+            }
+        }];
         [nc addObserverForName:LGSettingsVisibilityNotification object:nil queue:NSOperationQueue.mainQueue
                     usingBlock:^(NSNotification *n) {
             sSettingsVisible = [n.userInfo[@"visible"] boolValue];

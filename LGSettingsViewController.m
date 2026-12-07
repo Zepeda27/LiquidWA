@@ -273,13 +273,14 @@ static const CGFloat kHeaderCompactH = 186;
             LGSwitchRow(@"Sombra suave", LGK_SHADOW),
             LGSwitchRow(@"Brillo que se mueve al inclinar", LGK_MOTION_SHEEN),
         ]),
-        LGMakeSection(@"Fondo", @"Al elegir un color superior o inferior se activa el tema Personalizado.", @[
+        LGMakeSection(@"Fondo", @"Al elegir un color superior o inferior se activa el tema Personalizado. «Tema según la hora»: Océano por la mañana, Verde por la tarde, Atardecer al caer el sol, Morado de noche y OLED (negro puro, ahorra batería) de madrugada.", @[
             themes,
             LGColorWellRow(@"Color superior", LGK_BG_TOP),
             LGColorWellRow(@"Color inferior", LGK_BG_BOTTOM),
             LGSwitchRow(@"Fondo degradado", LGK_GRADIENT),
             LGSwitchRow(@"Fondo animado", LGK_ANIMATED),
             LGSwitchRow(@"Colores aurora", LGK_AURORA),
+            LGSwitchRow(@"Tema según la hora", LGK_AUTO_THEME),
         ]),
         LGMakeSection(@"Chat", @"Con «Reemplazar colores» se quitan el fondo y la colita de WhatsApp y se usan solo tus colores de LiquidWA, con una colita de vidrio propia. Si lo apagas, «Color original» decide cuánto se ve el color de WhatsApp. La muestra «Tema» sigue el color del fondo.", @[
             LGSwitchRow(@"Burbujas de vidrio", LGK_CHAT_BUBBLES),
@@ -296,6 +297,7 @@ static const CGFloat kHeaderCompactH = 186;
         ]),
         LGMakeSection(@"Elementos", @"Algunos cambios, sobre todo al desactivar, se ven completos después de reiniciar WhatsApp.", @[
             LGSwitchRow(@"Chats en tarjetas flotantes", LGK_CARDS),
+            LGSwitchRow(@"Resaltar chats no leídos", LGK_UNREAD_GLOW),
             LGSwitchRow(@"Filtros en cápsula", LGK_CHIPS),
             LGSwitchRow(@"Ajustes de WhatsApp en vidrio", LGK_GROUPED),
             LGSwitchRow(@"Barras superiores de vidrio", LGK_BARS),
@@ -304,6 +306,7 @@ static const CGFloat kHeaderCompactH = 186;
         ]),
         LGMakeSection(@"Abrir ajustes", @"Siempre puedes abrir este panel manteniendo 3 dedos sobre la pantalla.", @[
             LGSwitchRow(@"Botón flotante", LGK_FLOAT_BUTTON),
+            LGSwitchRow(@"Apartar botón al desplazar", LGK_FLOAT_AUTOHIDE),
             LGSwitchRow(@"Agitar para abrir", LGK_SHAKE),
         ]),
         LGMakeSection(@"Compartir tema", @"Copia tu tema como código para pasarlo a otra persona, o pega uno que te hayan enviado.", @[
@@ -474,7 +477,7 @@ static const CGFloat kHeaderCompactH = 186;
     UIScrollView *strip = [self swatchStripInCell:cell title:[NSString stringWithFormat:@"%@ · %@", row.title, LGThemeNames()[LGPrefs.theme]]];
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     CGFloat x = 16;
-    for (NSInteger i = 0; i < 6; i++) {
+    for (NSInteger i = 0; i < (NSInteger)LGThemeNames().count; i++) {
         UIButton *b = [self swatch:x selected:LGPrefs.theme == i];
         NSArray<UIColor *> *c = LGThemeColors(i, dark);
         CAGradientLayer *g = [CAGradientLayer layer];
@@ -635,6 +638,7 @@ static const CGFloat kHeaderCompactH = 186;
 
 - (void)themeTapped:(UIButton *)b {
     [self haptic];
+    [LGPrefs savePref:@NO forKey:LGK_AUTO_THEME notify:NO];   // elegir a mano apaga el modo automático
     [LGPrefs savePref:@(b.tag) forKey:LGK_THEME notify:YES];
     [self previewChanged];
     [self reloadKeepingScroll];
