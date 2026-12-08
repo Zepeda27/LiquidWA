@@ -136,7 +136,7 @@ static BOOL LGIsMessageInput(UIView *v) {
 
 // Campo de texto editable en la parte baja de la pantalla (fuera de la lista)
 static UIView *LGFindBottomInput(UIView *v, UIView *skip, CGSize win, int depth) {
-    if (v == skip || v.hidden || v.alpha < 0.05 || depth > 16) return nil;
+    if (v == skip || v.hidden || v.alpha < 0.05 || depth > 40) return nil;   // SwiftUI anida muchas vistas
     if (LGIsMessageInput(v)) {
         CGRect f = [v convertRect:v.bounds toView:nil];
         if (CGRectGetMidY(f) > win.height * 0.55 && f.size.width >= win.width * 0.3) return v;
@@ -183,12 +183,48 @@ static UIView *LGComposerForList(UIScrollView *list) {
 }
 
 // Lista de mensajes = lista grande en una pantalla que tiene barra de escribir
+static void LGFindBubbleIn(UIView *v, UIView *content, CGFloat cw, int depth, UIView **best, CGFloat *bestArea);
+static char kLGChatCacheKey;
+
+// Segunda pista: la mayoría de las celdas visibles tienen una burbuja pegada a un lado
+static BOOL LGListLooksLikeChat(UIScrollView *sv) {
+    NSArray<UIView *> *cells = [sv respondsToSelector:@selector(visibleCells)] ? [(id)sv visibleCells] : @[];
+    NSUInteger total = 0, hits = 0;
+    for (UIView *cell in cells) {
+        if (total >= 14) break;
+        UIView *content = [(id)cell contentView];
+        CGFloat cw = content.bounds.size.width;
+        if (cw < sv.bounds.size.width * 0.8) continue;   // solo celdas a lo ancho
+        total++;
+        UIView *b = nil; CGFloat area = 0;
+        LGFindBubbleIn(content, content, cw, 0, &b, &area);
+        if (!b) continue;
+        CGRect f = [b convertRect:b.bounds toView:content];
+        BOOL toSide = CGRectGetMinX(f) < cw * 0.12 || CGRectGetMaxX(f) > cw * 0.88;
+        if (f.size.width <= cw * 0.88 && toSide) hits++;
+    }
+    return hits >= 3 && hits * 2 >= total;
+}
+
 static BOOL LGIsChatList(UIScrollView *sv) {
     if (!LGB(LGK_ENABLED) || !sv.window) return NO;
     CGSize s = sv.bounds.size;
     if (s.width < 250 || s.height < 250 || LGIsHorizontalCollection(sv)) return NO;
     if (LGIsExcluded(sv)) return NO;
-    return LGComposerForList(sv) != nil;
+
+    // Una vez reconocida como chat, se queda como chat
+    NSArray *cache = objc_getAssociatedObject(sv, &kLGChatCacheKey);
+    if ([cache.firstObject boolValue]) return YES;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (cache && now - [cache[1] doubleValue] < 0.5) return NO;
+
+    BOOL chat = LGComposerForList(sv) != nil || LGListLooksLikeChat(sv);
+    objc_setAssociatedObject(sv, &kLGChatCacheKey, @[@(chat), @(now)], LGRetain);
+    if (chat) {
+        // Si antes se pintó como lista normal, deshacerlo ya
+        for (UIView *cell in [(id)sv visibleCells]) [cell setNeedsLayout];
+    }
+    return chat;
 }
 
 static void LGStyleChatChrome(UIScrollView *list) {
@@ -530,6 +566,86 @@ static UIImage *LGSilhouette(CGRect unionR, CGRect bubbleR, CGFloat radius, CACo
     return img;
 }
 
+#pragma mark Quitar todos los rellenos de color de la burbuja
+
+static char kLGExtraFadesKey, kLGOrigLayerBgKey, kLGSetLayerBgKey;
+
+static void LGTrackFade(UIView *cell, id obj) {
+    NSMutableArray *list = objc_getAssociatedObject(cell, &kLGExtraFadesKey);
+    if (!list) {
+        list = [NSMutableArray array];
+        objc_setAssociatedObject(cell, &kLGExtraFadesKey, list, LGRetain);
+    }
+    for (LGWeakBox *b in list) if (b.obj == obj) return;
+    LGWeakBox *b = [LGWeakBox new];
+    b.obj = obj;
+    [list addObject:b];
+}
+
+static void LGFadeLayerBg(UIView *cell, CALayer *l, CGFloat keep) {
+    id set = objc_getAssociatedObject(l, &kLGSetLayerBgKey);
+    id orig = objc_getAssociatedObject(l, &kLGOrigLayerBgKey);
+    if (!orig || !set || !CGColorEqualToColor((__bridge CGColorRef)set, l.backgroundColor)) {
+        orig = (__bridge id)l.backgroundColor;
+        objc_setAssociatedObject(l, &kLGOrigLayerBgKey, orig, LGRetain);
+    }
+    CGColorRef o = (__bridge CGColorRef)orig;
+    CGColorRef c = CGColorCreateCopyWithAlpha(o, CGColorGetAlpha(o) * keep);
+    l.backgroundColor = c;
+    objc_setAssociatedObject(l, &kLGSetLayerBgKey, (__bridge id)c, LGRetain);
+    CGColorRelease(c);
+    LGTrackFade(cell, l);
+}
+
+static void LGRestoreExtraFades(UIView *cell) {
+    for (LGWeakBox *b in objc_getAssociatedObject(cell, &kLGExtraFadesKey)) {
+        id o = b.obj;
+        if (!o) continue;
+        if ([o isKindOfClass:UIView.class]) {
+            LGRestoreFadeView(o);
+        } else if ([o isKindOfClass:CAShapeLayer.class] && objc_getAssociatedObject(o, &kLGOrigFillKey)) {
+            LGRestoreFadeShape(o);
+        }
+        if ([o isKindOfClass:CALayer.class]) {
+            id orig = objc_getAssociatedObject(o, &kLGOrigLayerBgKey);
+            if (orig) ((CALayer *)o).backgroundColor = (__bridge CGColorRef)orig;
+            objc_setAssociatedObject(o, &kLGOrigLayerBgKey, nil, LGRetain);
+            objc_setAssociatedObject(o, &kLGSetLayerBgKey, nil, LGRetain);
+        }
+    }
+    objc_setAssociatedObject(cell, &kLGExtraFadesKey, nil, LGRetain);
+}
+
+// Revisa la burbuja y sus piezas grandes: color de vista, color de capa, imagen o trazado
+static void LGFadeAllFills(UIView *cell, UIView *v, UIView *bubble, CGFloat keep, int depth) {
+    CGSize bs = bubble.bounds.size;
+    BOOL big = v == bubble || (v.bounds.size.width >= bs.width * 0.85 && v.bounds.size.height >= bs.height * 0.85);
+    if (big && ![v isKindOfClass:LGGlassView.class] && ![v isKindOfClass:UILabel.class] && ![v isKindOfClass:UITextView.class]) {
+        UIColor *bg = v.backgroundColor;
+        if ([v isKindOfClass:UIImageView.class] && !LGViewHasText(v, 0) &&
+            (LGIsStretchable(((UIImageView *)v).image) || !((UIImageView *)v).image)) {
+            LGFadeView(v, keep); LGTrackFade(cell, v);
+        } else if (bg && CGColorGetAlpha(bg.CGColor) > 0.01 && ![bg isEqual:UIColor.clearColor]) {
+            LGFadeView(v, keep); LGTrackFade(cell, v);
+        } else if (v.layer.backgroundColor && CGColorGetAlpha(v.layer.backgroundColor) > 0.01) {
+            LGFadeLayerBg(cell, v.layer, keep);
+        }
+        for (CALayer *l in [v.layer.sublayers copy] ?: @[]) {
+            BOOL viewLayer = NO;
+            for (UIView *sv in v.subviews) if (sv.layer == l) { viewLayer = YES; break; }
+            if (viewLayer) continue;
+            if (l.bounds.size.width < bs.width * 0.85 || l.bounds.size.height < bs.height * 0.85) continue;
+            if ([l isKindOfClass:CAShapeLayer.class] && ((CAShapeLayer *)l).fillColor &&
+                CGColorGetAlpha(((CAShapeLayer *)l).fillColor) > 0.01) {
+                LGFadeShape((CAShapeLayer *)l, keep); LGTrackFade(cell, l);
+            } else if (l.backgroundColor && CGColorGetAlpha(l.backgroundColor) > 0.01) {
+                LGFadeLayerBg(cell, l, keep);
+            }
+        }
+    }
+    if (depth < 2) for (UIView *s in v.subviews) LGFadeAllFills(cell, s, bubble, keep, depth + 1);
+}
+
 #pragma mark Celda del chat
 
 static void LGClearBubbleCell(UIView *cell) {
@@ -543,6 +659,7 @@ static void LGClearBubbleCell(UIView *cell) {
     LGWeakBox *fs = objc_getAssociatedObject(cell, &kLGFadeShapeKey);
     LGRestoreFadeShape(fs.obj); fs.obj = nil;
     LGRestoreTails(cell);
+    LGRestoreExtraFades(cell);
     LGWeakBox *box = objc_getAssociatedObject(cell, &kLGBubbleViewKey);
     box.obj = nil;
     UIView *content = [(id)cell contentView];
@@ -681,7 +798,8 @@ static void LGStyleBubbleCell(UIView *cell) {
     if (fs.obj && fs.obj != fillShape) LGRestoreFadeShape(fs.obj);
     fs.obj = fillShape;
     if (fillShape) LGFadeShape(fillShape, keep);
-    if (replace && fadeView && fadeView != bubble) LGClearIfNeutral(bubble);
+    if (replace) LGFadeAllFills(cell, bubble, bubble, 0, 0);   // fuera todo el color de WhatsApp
+    else LGRestoreExtraFades(cell);
 
     // ---- Tamaño (anclado a su lado para no salirse de la pantalla) ----
     CGFloat s = LGF(LGK_BUBBLE_SCALE);
