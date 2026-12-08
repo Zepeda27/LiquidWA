@@ -51,13 +51,6 @@ static BOOL LGViewHasText(UIView *v, int depth) {
     return NO;
 }
 
-static BOOL LGViewHasTextView(UIView *v, int depth) {
-    for (UIView *s in v.subviews) {
-        if ([s isKindOfClass:UITextView.class]) return YES;
-        if (depth < 6 && LGViewHasTextView(s, depth + 1)) return YES;
-    }
-    return NO;
-}
 
 #pragma mark - Listas
 
@@ -135,49 +128,55 @@ static void LGStyleComposer(UIView *bar) {
     g.fixedRadius = MIN(LGF(LGK_RADIUS), 26);
 }
 
-// Vista ancha, en la parte baja, que contiene un UITextView = barra de escribir
-static UIView *LGFindComposerIn(UIView *root, UIScrollView *list) {
-    CGFloat W = root.bounds.size.width, H = root.bounds.size.height;
-    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithArray:root.subviews];
-    NSMutableArray<UIView *> *next = [NSMutableArray array];
-    for (int depth = 0; depth < 4 && queue.count; depth++) {
-        for (UIView *s in queue) {
-            if (s.hidden || s == list || s.alpha < 0.05) continue;
-            if ([list isDescendantOfView:s]) { [next addObjectsFromArray:s.subviews]; continue; }
-            CGRect f = [s convertRect:s.bounds toView:root];
-            if (f.size.width >= W * 0.9 && f.size.height >= 36 && f.size.height <= 220 &&
-                f.origin.y > H * 0.35 && LGViewHasTextView(s, 0)) return s;
-            [next addObjectsFromArray:s.subviews];
-        }
-        queue = next;
-        next = [NSMutableArray array];
+static BOOL LGIsMessageInput(UIView *v) {
+    if ([v isKindOfClass:UISearchTextField.class]) return NO;
+    if ([v isKindOfClass:UITextView.class]) return ((UITextView *)v).isEditable;
+    return [v isKindOfClass:UITextField.class];
+}
+
+// Campo de texto editable en la parte baja de la pantalla (fuera de la lista)
+static UIView *LGFindBottomInput(UIView *v, UIView *skip, CGSize win, int depth) {
+    if (v == skip || v.hidden || v.alpha < 0.05 || depth > 16) return nil;
+    if (LGIsMessageInput(v)) {
+        CGRect f = [v convertRect:v.bounds toView:nil];
+        if (CGRectGetMidY(f) > win.height * 0.55 && f.size.width >= win.width * 0.3) return v;
+    }
+    for (UIView *s in v.subviews) {
+        UIView *r = LGFindBottomInput(s, skip, win, depth + 1);
+        if (r) return r;
     }
     return nil;
 }
 
-// Devuelve la barra de escribir del chat al que pertenece la lista (o nil si no es un chat)
+// Devuelve el campo de escribir del chat al que pertenece la lista (o nil si no es un chat).
+// Funciona aunque la barra esté separada en piezas (+, campo, cámara, micrófono) o
+// viva en la ventana del teclado (inputAccessoryView).
 static UIView *LGComposerForList(UIScrollView *list) {
-    UIViewController *vc = LGViewControllerForView(list);
-    if (!vc) return nil;
-    LGWeakBox *box = objc_getAssociatedObject(vc, &kLGComposerKey);
-    UIView *bar = box.obj;
-    if (bar && bar.window) return bar;
+    id owner = LGViewControllerForView(list) ?: list;
+    LGWeakBox *box = objc_getAssociatedObject(owner, &kLGComposerKey);
+    UIView *input = box.obj;
+    if (input && input.window) return input;
 
-    // Buscar como mucho una vez por segundo (layoutSubviews se llama al hacer scroll)
-    NSNumber *last = objc_getAssociatedObject(vc, &kLGComposerTimeKey);
+    // Buscar como mucho dos veces por segundo (layoutSubviews se llama al hacer scroll)
+    NSNumber *last = objc_getAssociatedObject(owner, &kLGComposerTimeKey);
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (last && now - last.doubleValue < 1.0) return nil;
-    objc_setAssociatedObject(vc, &kLGComposerTimeKey, @(now), LGRetain);
+    if (last && now - last.doubleValue < 0.5) return nil;
+    objc_setAssociatedObject(owner, &kLGComposerTimeKey, @(now), LGRetain);
 
-    UIView *found = LGFindComposerIn(vc.view, list);
-    if (!found && vc.isFirstResponder) {
-        UIView *acc = vc.inputAccessoryView;
-        if (acc && LGViewHasTextView(acc, 0)) found = acc;
+    CGSize win = list.window.bounds.size;
+    UIView *found = LGFindBottomInput(list.window, list, win, 0);
+    if (!found) {
+        for (UIWindow *w in LGAllWindows()) {
+            NSString *wn = NSStringFromClass(w.class);
+            if (w == list.window || !([wn containsString:@"TextEffects"] || [wn containsString:@"Keyboard"])) continue;
+            found = LGFindBottomInput(w, nil, win, 0);
+            if (found) break;
+        }
     }
     if (!found) return nil;
     if (!box) {
         box = [LGWeakBox new];
-        objc_setAssociatedObject(vc, &kLGComposerKey, box, LGRetain);
+        objc_setAssociatedObject(owner, &kLGComposerKey, box, LGRetain);
     }
     box.obj = found;
     return found;
@@ -193,8 +192,17 @@ static BOOL LGIsChatList(UIScrollView *sv) {
 }
 
 static void LGStyleChatChrome(UIScrollView *list) {
-    UIView *bar = LGComposerForList(list);
-    if (!bar) return;
+    UIView *input = LGComposerForList(list);
+    if (!input) return;
+    // La barra = el ancestro más ancho del campo (si es una barra completa)
+    UIView *bar = nil;
+    CGFloat W = input.window.bounds.size.width;
+    UIView *v = input.superview;
+    for (int i = 0; v && i < 6; i++, v = v.superview) {
+        if ([v isKindOfClass:UIWindow.class] || [list isDescendantOfView:v]) break;
+        if (v.bounds.size.width >= W * 0.9 && v.bounds.size.height <= 220) bar = v;
+    }
+    if (!bar) return;   // barra en piezas sueltas: ya son cápsulas, se dejan como están
     NSNumber *ver = objc_getAssociatedObject(bar, &kLGBarVerKey);
     if (ver.unsignedIntegerValue == LGPrefs.version) return;
     objc_setAssociatedObject(bar, &kLGBarVerKey, @(LGPrefs.version), LGRetain);
@@ -388,9 +396,17 @@ static BOOL LGIsTailRect(CGRect f, CGRect bf) {
     return left || right;
 }
 
-// Busca la colita (vistas o capas pequeñas en la esquina inferior). Si hide = YES, la oculta.
-static BOOL LGFindTails(UIView *cell, UIView *bubble, UIView *glass, BOOL hide) {
-    BOOL found = NO;
+@interface LGTailPiece : NSObject
+@property (nonatomic, strong) id obj;          // UIView o CALayer
+@property (nonatomic) CGRect rect;             // donde se dibuja (coordenadas del padre de la burbuja)
+@end
+@implementation LGTailPiece
+@end
+
+// Busca la colita (vistas o capas pequeñas que sobresalen de una esquina inferior).
+// Si hide = YES, la oculta. Devuelve las piezas encontradas.
+static NSArray<LGTailPiece *> *LGFindTails(UIView *cell, UIView *bubble, UIView *glass, BOOL hide) {
+    NSMutableArray<LGTailPiece *> *out = [NSMutableArray array];
     UIView *parent = bubble.superview;
     CGRect bf = bubble.frame;
     NSMutableArray<UIView *> *views = [NSMutableArray arrayWithArray:parent.subviews];
@@ -400,30 +416,118 @@ static BOOL LGFindTails(UIView *cell, UIView *bubble, UIView *glass, BOOL hide) 
         if (v.hidden || LGViewHasText(v, 0)) continue;
         CGRect f = v.superview == parent ? v.frame : [bubble convertRect:v.frame toView:parent];
         if (!LGIsTailRect(f, bf)) continue;
-        found = YES;
+        LGTailPiece *p = [LGTailPiece new];
+        p.obj = v;
+        p.rect = f;
+        [out addObject:p];
         if (hide && v.alpha > 0.01) {
             LGRememberTail(cell, v, v.alpha);
             v.alpha = 0;
         }
     }
     // Capas dibujadas a mano que se salen por la esquina
-    NSMutableArray<CALayer *> *layers = [NSMutableArray arrayWithArray:bubble.layer.sublayers ?: @[]];
-    for (CALayer *l in layers) {
+    for (CALayer *l in [bubble.layer.sublayers copy] ?: @[]) {
         if (l.hidden || l == glass.layer) continue;
+        BOOL isViewLayer = NO;
+        for (UIView *v in bubble.subviews) if (v.layer == l) { isViewLayer = YES; break; }
+        if (isViewLayer) continue;   // ya revisada como vista
         CGRect f = [bubble.layer convertRect:l.bounds fromLayer:l];
         if ([l isKindOfClass:CAShapeLayer.class] && ((CAShapeLayer *)l).path) {
-            CGRect pb = CGPathGetBoundingBox(((CAShapeLayer *)l).path);
-            f = [bubble.layer convertRect:pb fromLayer:l];
+            f = [bubble.layer convertRect:CGPathGetBoundingBox(((CAShapeLayer *)l).path) fromLayer:l];
         }
         f = [bubble convertRect:f toView:parent];
         if (!LGIsTailRect(f, bf)) continue;
-        found = YES;
+        LGTailPiece *p = [LGTailPiece new];
+        p.obj = l;
+        p.rect = [bubble convertRect:[bubble.layer convertRect:l.bounds fromLayer:l] toView:parent];
+        [out addObject:p];
         if (hide && l.opacity > 0.01) {
             LGRememberTail(cell, l, l.opacity);
             l.opacity = 0;
         }
     }
-    return found;
+    return out;
+}
+
+#pragma mark Silueta idéntica a la de WhatsApp
+
+static UIRectCorner LGRectCorners(CACornerMask m) {
+    UIRectCorner c = 0;
+    if (m & kCALayerMinXMinYCorner) c |= UIRectCornerTopLeft;
+    if (m & kCALayerMaxXMinYCorner) c |= UIRectCornerTopRight;
+    if (m & kCALayerMinXMaxYCorner) c |= UIRectCornerBottomLeft;
+    if (m & kCALayerMaxXMaxYCorner) c |= UIRectCornerBottomRight;
+    return c;
+}
+
+static UIBezierPath *LGRoundedPath(CGRect r, CGFloat radius, CACornerMask m) {
+    UIRectCorner rc = LGRectCorners(m);
+    if (rc == UIRectCornerAllCorners || rc == 0) return [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:radius];
+    return [UIBezierPath bezierPathWithRoundedRect:r byRoundingCorners:rc cornerRadii:CGSizeMake(radius, radius)];
+}
+
+// Redondeo real de la burbuja de WhatsApp (y qué esquinas lo llevan)
+static CGFloat LGWhatsAppRadius(UIView *bubble, UIView *fadeView, CACornerMask *mask) {
+    NSMutableArray<UIView *> *cands = [NSMutableArray array];
+    if (fadeView) [cands addObject:fadeView];
+    [cands addObject:bubble];
+    CGSize bs = bubble.bounds.size;
+    for (UIView *s in bubble.subviews) {
+        if (s.bounds.size.width >= bs.width * 0.9 && s.bounds.size.height >= bs.height * 0.9) [cands addObject:s];
+    }
+    for (UIView *v in cands) {
+        if (v.layer.cornerRadius > 0.5) {
+            *mask = v.layer.maskedCorners;
+            return v.layer.cornerRadius;
+        }
+    }
+    *mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    return MAX(LGF(LGK_BUBBLE_RADIUS), 1);
+}
+
+// Dibuja la silueta exacta: el rectángulo redondeado de WhatsApp + su colita real
+static UIImage *LGSilhouette(CGRect unionR, CGRect bubbleR, CGFloat radius, CACornerMask cm, NSArray<LGTailPiece *> *tails) {
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 120; });
+
+    NSMutableString *key = [NSMutableString stringWithFormat:@"%.1f,%.1f|%.1f,%.1f,%.1f,%.1f|%.1f|%lu",
+        unionR.size.width, unionR.size.height, bubbleR.origin.x - unionR.origin.x, bubbleR.origin.y - unionR.origin.y,
+        bubbleR.size.width, bubbleR.size.height, radius, (unsigned long)cm];
+    for (LGTailPiece *t in tails) {
+        [key appendFormat:@"|%@:%.1f,%.1f,%.1f,%.1f", NSStringFromClass([t.obj class]),
+            t.rect.origin.x - unionR.origin.x, t.rect.origin.y - unionR.origin.y, t.rect.size.width, t.rect.size.height];
+    }
+    UIImage *img = [cache objectForKey:key];
+    if (img) return img;
+
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:unionR.size format:fmt];
+    img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        CGRect br = CGRectOffset(bubbleR, -unionR.origin.x, -unionR.origin.y);
+        [UIColor.blackColor setFill];
+        [LGRoundedPath(br, radius, cm) fill];
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        for (LGTailPiece *t in tails) {
+            CALayer *l = [t.obj isKindOfClass:UIView.class] ? ((UIView *)t.obj).layer : (CALayer *)t.obj;
+            float saved = l.opacity;
+            NSNumber *orig = objc_getAssociatedObject(t.obj, &kLGTailOrigKey);
+            l.opacity = orig ? orig.floatValue : 1;
+            CGContextSaveGState(c);
+            CGContextTranslateCTM(c, t.rect.origin.x - unionR.origin.x - l.bounds.origin.x,
+                                     t.rect.origin.y - unionR.origin.y - l.bounds.origin.y);
+            [l renderInContext:c];
+            CGContextRestoreGState(c);
+            l.opacity = saved;
+        }
+        [CATransaction commit];
+    }];
+    [cache setObject:img forKey:key];
+    return img;
 }
 
 #pragma mark Celda del chat
@@ -517,24 +621,40 @@ static void LGStyleBubbleCell(UIView *cell) {
         objc_setAssociatedObject(cell, &kLGBubbleGlassKey, g, LGRetain);
     }
 
-    // ---- Colita: la de WhatsApp se oculta y LiquidWA dibuja la suya ----
-    BOOL hasTail = NO;
+    // ---- Colita y forma ----
+    NSArray<LGTailPiece *> *tails = @[];
     if (!maskImage) {
-        hasTail = LGFindTails(cell, bubble, g, replace);
+        tails = LGFindTails(cell, bubble, g, replace);
         if (!replace) LGRestoreTails(cell);
     }
     CGRect frame = shapeView.frame;
-    if (replace && !maskImage) {
-        CGFloat radius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
-        if (hasTail && LGB(LGK_BUBBLE_TAIL)) {
-            // El vidrio crece un poco para que quepa la colita
+    BOOL identical = LGB(LGK_BUBBLE_TAIL);
+    CGAffineTransform maskTr = CGAffineTransformIdentity;
+    if (replace && !maskImage && !maskPath) {
+        if (identical) {
+            // Idéntica a WhatsApp: su redondeo, sus esquinas y su colita real, pero en vidrio
+            CACornerMask cm;
+            CGFloat radius = LGWhatsAppRadius(bubble, fadeView, &cm);
+            CGRect bubbleR = shapeView.frame;
+            CGRect unionR = bubbleR;
+            for (LGTailPiece *t in tails) unionR = CGRectUnion(unionR, t.rect);
+            frame = CGRectIntegral(unionR);
+            if (tails.count) {
+                maskImage = LGSilhouette(frame, bubbleR, radius, cm, tails);
+            } else {
+                maskPath = LGRoundedPath(CGRectOffset(bubbleR, -frame.origin.x, -frame.origin.y), radius, cm);
+            }
+        } else if (tails.count) {
+            // Estilo LiquidWA: redondeo propio y colita de vidrio propia
+            CGFloat radius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
             UIEdgeInsets grow = mine ? UIEdgeInsetsMake(0, 0, 2, 8) : UIEdgeInsetsMake(0, 8, 2, 0);
             frame = CGRectMake(frame.origin.x - grow.left, frame.origin.y, frame.size.width + grow.left + grow.right, frame.size.height + grow.bottom);
             CGRect r = CGRectMake(grow.left, 0, shapeView.bounds.size.width, shapeView.bounds.size.height);
             maskPath = LGBubblePathWithTail(r, radius, mine);
-        } else {
-            maskPath = nil;   // burbuja redondeada simple con el redondeo de LiquidWA
         }
+    } else if (maskImage) {
+        CGAffineTransform st = shapeView.transform;
+        maskTr = CGAffineTransformMakeScale(st.a < 0 ? -1 : 1, st.d < 0 ? -1 : 1);
     }
 
     // ---- Vidrio detrás ----
@@ -544,8 +664,7 @@ static void LGStyleBubbleCell(UIView *cell) {
         [parent insertSubview:g belowSubview:shapeView];
     }
     g.frame = frame;
-    CGAffineTransform st = shapeView.transform;
-    g.maskTransform = CGAffineTransformMakeScale(st.a < 0 ? -1 : 1, st.d < 0 ? -1 : 1);
+    g.maskTransform = maskTr;
     g.maskImage = maskImage;
     g.maskPath = maskPath;
     g.fixedRadius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
@@ -692,8 +811,18 @@ static void LGStyleCell(UIView *cellView) {
     id cell = cellView;
     UIScrollView *list = LGListForCell(cellView);
 
-    // Celdas del chat → burbujas de vidrio
-    if (list && LGIsChatList(list)) { LGStyleBubbleCell(cellView); return; }
+    // Celdas del chat → burbujas de vidrio (y nada de tarjetas)
+    if (list && LGIsChatList(list)) {
+        objc_setAssociatedObject(cell, &kLGCardFlagKey, nil, LGRetain);
+        if ([[cell backgroundView] isKindOfClass:LGCardBackgroundView.class]) {
+            [cell setBackgroundView:nil];
+            if ([[cell selectedBackgroundView] isKindOfClass:LGCardBackgroundView.class]) [cell setSelectedBackgroundView:nil];
+            objc_setAssociatedObject(cell, &kLGInsetKey, nil, LGRetain);
+            [cell setNeedsLayout];
+        }
+        LGStyleBubbleCell(cellView);
+        return;
+    }
     if (objc_getAssociatedObject(cell, &kLGBubbleGlassKey)) LGClearBubbleCell(cellView);
 
     BOOL ours = [[cell backgroundView] isKindOfClass:LGCardBackgroundView.class];
@@ -1013,7 +1142,7 @@ static void LGShowWelcomeIfNeeded(void) {
         if (!top) return;
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:LGK_WELCOME];
         UIAlertController *a = [UIAlertController
-            alertControllerWithTitle:@"LiquidWA 2.4 ✨"
+            alertControllerWithTitle:@"LiquidWA 2.6 ✨"
                              message:@"Vidrio líquido activado.\n\nAbre los ajustes con el botón flotante de vidrio, agitando el iPhone o manteniendo 3 dedos en la pantalla.\n\nPor AZA"
                       preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Abrir ajustes" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {

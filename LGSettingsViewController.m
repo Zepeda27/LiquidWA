@@ -282,10 +282,10 @@ static const CGFloat kHeaderCompactH = 186;
             LGSwitchRow(@"Colores aurora", LGK_AURORA),
             LGSwitchRow(@"Tema según la hora", LGK_AUTO_THEME),
         ]),
-        LGMakeSection(@"Chat", @"Con «Reemplazar colores» se quitan el fondo y la colita de WhatsApp y se usan solo tus colores de LiquidWA, con una colita de vidrio propia. Si lo apagas, «Color original» decide cuánto se ve el color de WhatsApp. La muestra «Tema» sigue el color del fondo.", @[
+        LGMakeSection(@"Chat", @"«Forma idéntica a WhatsApp»: la burbuja de vidrio copia el redondeo, las esquinas y la colita reales de cada burbuja; solo cambia el material. Si la apagas, se usa el estilo LiquidWA (tu «Redondeo de burbuja» y una colita propia). «Reemplazar colores» quita el verde/gris de WhatsApp para usar tus colores; si lo apagas, «Color original» decide cuánto se ve.", @[
             LGSwitchRow(@"Burbujas de vidrio", LGK_CHAT_BUBBLES),
             LGSwitchRow(@"Reemplazar colores de WhatsApp", LGK_REPLACE_BUBBLES),
-            LGSwitchRow(@"Colita de LiquidWA", LGK_BUBBLE_TAIL),
+            LGSwitchRow(@"Forma idéntica a WhatsApp", LGK_BUBBLE_TAIL),
             LGSwitchRow(@"Degradado en mis burbujas", LGK_BUBBLE_GRADIENT),
             LGSliderRow(@"Tamaño de burbuja", LGK_BUBBLE_SCALE, 0.8, 1.2, YES),
             LGSliderRow(@"Redondeo de burbuja", LGK_BUBBLE_RADIUS, 4, 30, NO),
@@ -319,7 +319,7 @@ static const CGFloat kHeaderCompactH = 186;
             LGActionRow(@"Restablecer ajustes", @selector(resetPrefs), YES),
             LGActionRow(@"Reiniciar WhatsApp", @selector(restartApp), YES),
         ]),
-        LGMakeSection(nil, @"LiquidWA 2.4 · Desarrollado por AZA", @[]),
+        LGMakeSection(nil, @"LiquidWA 2.6 · Desarrollado por AZA", @[]),
     ];
 }
 
