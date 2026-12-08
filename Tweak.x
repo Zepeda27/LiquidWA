@@ -148,35 +148,52 @@ static UIView *LGFindBottomInput(UIView *v, UIView *skip, CGSize win, int depth)
     return nil;
 }
 
+// Pantalla (controlador) a la que pertenece la vista, subiendo por los controladores hijos
+static UIViewController *LGScreenForView(UIView *v) {
+    UIViewController *vc = LGViewControllerForView(v);
+    while (vc.parentViewController &&
+           ![vc.parentViewController isKindOfClass:UINavigationController.class] &&
+           ![vc.parentViewController isKindOfClass:UITabBarController.class] &&
+           ![vc.parentViewController isKindOfClass:UIPageViewController.class]) {
+        vc = vc.parentViewController;
+    }
+    return vc;
+}
+
 // Devuelve el campo de escribir del chat al que pertenece la lista (o nil si no es un chat).
-// Funciona aunque la barra esté separada en piezas (+, campo, cámara, micrófono) o
-// viva en la ventana del teclado (inputAccessoryView).
+// Solo se busca DENTRO de la misma pantalla que la lista: así, al volver de un chat,
+// la barra del chat que se está yendo no confunde a la lista de Chats.
 static UIView *LGComposerForList(UIScrollView *list) {
-    id owner = LGViewControllerForView(list) ?: list;
-    LGWeakBox *box = objc_getAssociatedObject(owner, &kLGComposerKey);
+    UIViewController *screen = LGScreenForView(list);
+    if (!screen || !screen.isViewLoaded) return nil;
+    LGWeakBox *box = objc_getAssociatedObject(screen, &kLGComposerKey);
     UIView *input = box.obj;
     if (input && input.window) return input;
 
+    // Durante una transición (entrar/salir de un chat) no se decide nada
+    if (screen.transitionCoordinator || screen.isMovingFromParentViewController || screen.isBeingDismissed) return nil;
+
     // Buscar como mucho dos veces por segundo (layoutSubviews se llama al hacer scroll)
-    NSNumber *last = objc_getAssociatedObject(owner, &kLGComposerTimeKey);
+    NSNumber *last = objc_getAssociatedObject(screen, &kLGComposerTimeKey);
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (last && now - last.doubleValue < 0.5) return nil;
-    objc_setAssociatedObject(owner, &kLGComposerTimeKey, @(now), LGRetain);
+    objc_setAssociatedObject(screen, &kLGComposerTimeKey, @(now), LGRetain);
 
     CGSize win = list.window.bounds.size;
-    UIView *found = LGFindBottomInput(list.window, list, win, 0);
+    UIView *found = LGFindBottomInput(screen.view, list, win, 0);
     if (!found) {
-        for (UIWindow *w in LGAllWindows()) {
-            NSString *wn = NSStringFromClass(w.class);
-            if (w == list.window || !([wn containsString:@"TextEffects"] || [wn containsString:@"Keyboard"])) continue;
-            found = LGFindBottomInput(w, nil, win, 0);
+        // Barra en la ventana del teclado (inputAccessoryView) de esta misma pantalla
+        UIViewController *listVC = LGViewControllerForView(list);
+        for (UIViewController *vc in @[screen, listVC ?: screen]) {
+            UIView *acc = vc.inputAccessoryView;
+            if (acc.window) found = LGFindBottomInput(acc, nil, win, 0);
             if (found) break;
         }
     }
     if (!found) return nil;
     if (!box) {
         box = [LGWeakBox new];
-        objc_setAssociatedObject(owner, &kLGComposerKey, box, LGRetain);
+        objc_setAssociatedObject(screen, &kLGComposerKey, box, LGRetain);
     }
     box.obj = found;
     return found;
@@ -485,87 +502,6 @@ static NSArray<LGTailPiece *> *LGFindTails(UIView *cell, UIView *bubble, UIView 
     return out;
 }
 
-#pragma mark Silueta idéntica a la de WhatsApp
-
-static UIRectCorner LGRectCorners(CACornerMask m) {
-    UIRectCorner c = 0;
-    if (m & kCALayerMinXMinYCorner) c |= UIRectCornerTopLeft;
-    if (m & kCALayerMaxXMinYCorner) c |= UIRectCornerTopRight;
-    if (m & kCALayerMinXMaxYCorner) c |= UIRectCornerBottomLeft;
-    if (m & kCALayerMaxXMaxYCorner) c |= UIRectCornerBottomRight;
-    return c;
-}
-
-static UIBezierPath *LGRoundedPath(CGRect r, CGFloat radius, CACornerMask m) {
-    UIRectCorner rc = LGRectCorners(m);
-    if (rc == UIRectCornerAllCorners || rc == 0) return [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:radius];
-    return [UIBezierPath bezierPathWithRoundedRect:r byRoundingCorners:rc cornerRadii:CGSizeMake(radius, radius)];
-}
-
-// Redondeo real de la burbuja de WhatsApp (y qué esquinas lo llevan)
-static CGFloat LGWhatsAppRadius(UIView *bubble, UIView *fadeView, CACornerMask *mask) {
-    NSMutableArray<UIView *> *cands = [NSMutableArray array];
-    if (fadeView) [cands addObject:fadeView];
-    [cands addObject:bubble];
-    CGSize bs = bubble.bounds.size;
-    for (UIView *s in bubble.subviews) {
-        if (s.bounds.size.width >= bs.width * 0.9 && s.bounds.size.height >= bs.height * 0.9) [cands addObject:s];
-    }
-    for (UIView *v in cands) {
-        if (v.layer.cornerRadius > 0.5) {
-            *mask = v.layer.maskedCorners;
-            return v.layer.cornerRadius;
-        }
-    }
-    *mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
-    return MAX(LGF(LGK_BUBBLE_RADIUS), 1);
-}
-
-// Dibuja la silueta exacta: el rectángulo redondeado de WhatsApp + su colita real
-static UIImage *LGSilhouette(CGRect unionR, CGRect bubbleR, CGFloat radius, CACornerMask cm, NSArray<LGTailPiece *> *tails) {
-    static NSCache *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 120; });
-
-    NSMutableString *key = [NSMutableString stringWithFormat:@"%.1f,%.1f|%.1f,%.1f,%.1f,%.1f|%.1f|%lu",
-        unionR.size.width, unionR.size.height, bubbleR.origin.x - unionR.origin.x, bubbleR.origin.y - unionR.origin.y,
-        bubbleR.size.width, bubbleR.size.height, radius, (unsigned long)cm];
-    for (LGTailPiece *t in tails) {
-        [key appendFormat:@"|%@:%.1f,%.1f,%.1f,%.1f", NSStringFromClass([t.obj class]),
-            t.rect.origin.x - unionR.origin.x, t.rect.origin.y - unionR.origin.y, t.rect.size.width, t.rect.size.height];
-    }
-    UIImage *img = [cache objectForKey:key];
-    if (img) return img;
-
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:unionR.size format:fmt];
-    img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef c = ctx.CGContext;
-        CGRect br = CGRectOffset(bubbleR, -unionR.origin.x, -unionR.origin.y);
-        [UIColor.blackColor setFill];
-        [LGRoundedPath(br, radius, cm) fill];
-
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        for (LGTailPiece *t in tails) {
-            CALayer *l = [t.obj isKindOfClass:UIView.class] ? ((UIView *)t.obj).layer : (CALayer *)t.obj;
-            float saved = l.opacity;
-            NSNumber *orig = objc_getAssociatedObject(t.obj, &kLGTailOrigKey);
-            l.opacity = orig ? orig.floatValue : 1;
-            CGContextSaveGState(c);
-            CGContextTranslateCTM(c, t.rect.origin.x - unionR.origin.x - l.bounds.origin.x,
-                                     t.rect.origin.y - unionR.origin.y - l.bounds.origin.y);
-            [l renderInContext:c];
-            CGContextRestoreGState(c);
-            l.opacity = saved;
-        }
-        [CATransaction commit];
-    }];
-    [cache setObject:img forKey:key];
-    return img;
-}
-
 #pragma mark Quitar todos los rellenos de color de la burbuja
 
 static char kLGExtraFadesKey, kLGOrigLayerBgKey, kLGSetLayerBgKey;
@@ -745,30 +681,14 @@ static void LGStyleBubbleCell(UIView *cell) {
         if (!replace) LGRestoreTails(cell);
     }
     CGRect frame = shapeView.frame;
-    BOOL identical = LGB(LGK_BUBBLE_TAIL);
     CGAffineTransform maskTr = CGAffineTransformIdentity;
-    if (replace && !maskImage && !maskPath) {
-        if (identical) {
-            // Idéntica a WhatsApp: su redondeo, sus esquinas y su colita real, pero en vidrio
-            CACornerMask cm;
-            CGFloat radius = LGWhatsAppRadius(bubble, fadeView, &cm);
-            CGRect bubbleR = shapeView.frame;
-            CGRect unionR = bubbleR;
-            for (LGTailPiece *t in tails) unionR = CGRectUnion(unionR, t.rect);
-            frame = CGRectIntegral(unionR);
-            if (tails.count) {
-                maskImage = LGSilhouette(frame, bubbleR, radius, cm, tails);
-            } else {
-                maskPath = LGRoundedPath(CGRectOffset(bubbleR, -frame.origin.x, -frame.origin.y), radius, cm);
-            }
-        } else if (tails.count) {
-            // Estilo LiquidWA: redondeo propio y colita de vidrio propia
-            CGFloat radius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
-            UIEdgeInsets grow = mine ? UIEdgeInsetsMake(0, 0, 2, 8) : UIEdgeInsetsMake(0, 8, 2, 0);
-            frame = CGRectMake(frame.origin.x - grow.left, frame.origin.y, frame.size.width + grow.left + grow.right, frame.size.height + grow.bottom);
-            CGRect r = CGRectMake(grow.left, 0, shapeView.bounds.size.width, shapeView.bounds.size.height);
-            maskPath = LGBubblePathWithTail(r, radius, mine);
-        }
+    if (replace && !maskImage && !maskPath && tails.count) {
+        // Colita de vidrio de LiquidWA (la de WhatsApp queda oculta)
+        CGFloat radius = MAX(LGF(LGK_BUBBLE_RADIUS), 1);
+        UIEdgeInsets grow = mine ? UIEdgeInsetsMake(0, 0, 2, 8) : UIEdgeInsetsMake(0, 8, 2, 0);
+        frame = CGRectMake(frame.origin.x - grow.left, frame.origin.y, frame.size.width + grow.left + grow.right, frame.size.height + grow.bottom);
+        CGRect r = CGRectMake(grow.left, 0, shapeView.bounds.size.width, shapeView.bounds.size.height);
+        maskPath = LGBubblePathWithTail(r, radius, mine);
     } else if (maskImage) {
         CGAffineTransform st = shapeView.transform;
         maskTr = CGAffineTransformMakeScale(st.a < 0 ? -1 : 1, st.d < 0 ? -1 : 1);
@@ -1260,7 +1180,7 @@ static void LGShowWelcomeIfNeeded(void) {
         if (!top) return;
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:LGK_WELCOME];
         UIAlertController *a = [UIAlertController
-            alertControllerWithTitle:@"LiquidWA 2.6 ✨"
+            alertControllerWithTitle:@"LiquidWA 2.7 ✨"
                              message:@"Vidrio líquido activado.\n\nAbre los ajustes con el botón flotante de vidrio, agitando el iPhone o manteniendo 3 dedos en la pantalla.\n\nPor AZA"
                       preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Abrir ajustes" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {

@@ -159,7 +159,7 @@ static char kLGRowKey;
     _bubbleIn.tintOverride = LGC(LGK_OTHER_BUBBLE);
     _bubbleOut.tintOverride = LGC(LGK_MY_BUBBLE);
     CGSize inSize = CGSizeMake(190 * s, 34 * s), outSize = CGSizeMake(130 * s, 34 * s);
-    BOOL tail = LGB(LGK_REPLACE_BUBBLES) && LGB(LGK_BUBBLE_TAIL);
+    BOOL tail = LGB(LGK_REPLACE_BUBBLES);
     CGFloat t = tail ? 8 : 0;
     _bubbleIn.frame = CGRectMake(14 - t, 176 + dy, inSize.width + t, inSize.height + (tail ? 2 : 0));
     _bubbleOut.frame = CGRectMake(w - 14 - outSize.width, 176 + dy + inSize.height + 8, outSize.width + t, outSize.height + (tail ? 2 : 0));
@@ -282,10 +282,9 @@ static const CGFloat kHeaderCompactH = 186;
             LGSwitchRow(@"Colores aurora", LGK_AURORA),
             LGSwitchRow(@"Tema según la hora", LGK_AUTO_THEME),
         ]),
-        LGMakeSection(@"Chat", @"«Forma idéntica a WhatsApp»: la burbuja de vidrio copia el redondeo, las esquinas y la colita reales de cada burbuja; solo cambia el material. Si la apagas, se usa el estilo LiquidWA (tu «Redondeo de burbuja» y una colita propia). «Reemplazar colores» quita el verde/gris de WhatsApp para usar tus colores; si lo apagas, «Color original» decide cuánto se ve.", @[
+        LGMakeSection(@"Chat", @"«Reemplazar colores» quita el verde/gris y la colita de WhatsApp y dibuja una burbuja de vidrio con tus colores, tu «Redondeo de burbuja» y una colita propia. Si lo apagas, «Color original» decide cuánto se ve el color de WhatsApp.", @[
             LGSwitchRow(@"Burbujas de vidrio", LGK_CHAT_BUBBLES),
             LGSwitchRow(@"Reemplazar colores de WhatsApp", LGK_REPLACE_BUBBLES),
-            LGSwitchRow(@"Forma idéntica a WhatsApp", LGK_BUBBLE_TAIL),
             LGSwitchRow(@"Degradado en mis burbujas", LGK_BUBBLE_GRADIENT),
             LGSliderRow(@"Tamaño de burbuja", LGK_BUBBLE_SCALE, 0.8, 1.2, YES),
             LGSliderRow(@"Redondeo de burbuja", LGK_BUBBLE_RADIUS, 4, 30, NO),
@@ -319,7 +318,7 @@ static const CGFloat kHeaderCompactH = 186;
             LGActionRow(@"Restablecer ajustes", @selector(resetPrefs), YES),
             LGActionRow(@"Reiniciar WhatsApp", @selector(restartApp), YES),
         ]),
-        LGMakeSection(nil, @"LiquidWA 2.6 · Desarrollado por AZA", @[]),
+        LGMakeSection(nil, @"LiquidWA 2.7 · Desarrollado por AZA", @[]),
     ];
 }
 
