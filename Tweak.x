@@ -268,6 +268,17 @@ static void LGHideSeparatorViews(UIView *v) {
     }
 }
 
+static char kLGOrigBgViewKey;
+
+// Fondo puesto por WhatsApp que solo es decoración (color, imagen, desenfoque): se puede reemplazar.
+// Si tiene textos o botones (p. ej. «No tienes chats») se respeta.
+static BOOL LGIsDecorativeView(UIView *v) {
+    if (!v) return YES;
+    if (LGViewHasText(v, 0)) return NO;
+    for (UIView *s in v.subviews) if ([s isKindOfClass:UIControl.class]) return NO;
+    return YES;
+}
+
 static void LGStyleList(UIScrollView *sv) {
     BOOL chat = LGIsChatList(sv);
     BOOL want = LGB(LGK_ENABLED) && LGB(LGK_GRADIENT) && (!chat || LGB(LGK_CHAT_BG));
@@ -275,15 +286,18 @@ static void LGStyleList(UIScrollView *sv) {
 
     if (!want && styled) {
         objc_setAssociatedObject(sv, &kLGListStyledKey, nil, LGRetain);
-        if ([[(id)sv backgroundView] isKindOfClass:LGBackdropView.class]) [(id)sv setBackgroundView:nil];
+        if ([[(id)sv backgroundView] isKindOfClass:LGBackdropView.class])
+            [(id)sv setBackgroundView:objc_getAssociatedObject(sv, &kLGOrigBgViewKey)];
+        objc_setAssociatedObject(sv, &kLGOrigBgViewKey, nil, LGRetain);
         sv.backgroundColor = objc_getAssociatedObject(sv, &kLGOrigBgKey);
         styled = NO;
-    } else if (want && !styled && sv.window && [(id)sv backgroundView] == nil && !LGIsExcluded(sv)) {
+    } else if (want && !styled && sv.window && LGIsDecorativeView([(id)sv backgroundView]) && !LGIsExcluded(sv)) {
         // Listas a pantalla completa, opacas o transparentes (p. ej. Novedades)
         BOOL fullWidth = sv.bounds.size.width >= sv.window.bounds.size.width * 0.9;
         BOOL eligible = chat || (fullWidth && LGIsVerticalList(sv));
         if (eligible) {
             objc_setAssociatedObject(sv, &kLGOrigBgKey, sv.backgroundColor ?: UIColor.clearColor, LGRetain);
+            objc_setAssociatedObject(sv, &kLGOrigBgViewKey, [(id)sv backgroundView], LGRetain);   // el fondo propio de WhatsApp
             objc_setAssociatedObject(sv, &kLGListStyledKey, @YES, LGRetain);
             sv.backgroundColor = UIColor.clearColor;
             [(id)sv setBackgroundView:[[LGBackdropView alloc] initWithFrame:sv.bounds]];
@@ -748,8 +762,12 @@ static BOOL LGHasUnreadBadge(UIView *v, int depth) {
         if (s.hidden || s.alpha < 0.05) continue;
         if ([s isKindOfClass:UILabel.class]) {
             NSString *t = ((UILabel *)s).text;
+            // WhatsApp pinta la hora del color de acento cuando hay mensajes sin leer
+            UIColor *tc = ((UILabel *)s).textColor;
+            if (t.length >= 4 && t.length <= 14 && [t rangeOfString:@":"].location != NSNotFound &&
+                tc && !LGColorIsNeutral(tc)) return YES;
             if (t.length && t.length <= 3 && [t rangeOfCharacterFromSet:notDigits].location == NSNotFound) {
-                for (UIView *bg in @[s, s.superview ?: s]) {
+                for (UIView *bg in @[s, s.superview ?: s, s.superview.superview ?: s]) {
                     UIColor *fill = LGViewFill(bg);
                     if (fill && !LGColorIsNeutral(fill) && bg.bounds.size.width <= 40 && bg.bounds.size.height <= 30) return YES;
                 }
@@ -1234,6 +1252,18 @@ static void LGRefreshAll(void) {
     %orig;
     LGStyleList(self);
 }
+- (void)setBackgroundView:(UIView *)v {
+    // Si WhatsApp vuelve a poner su fondo decorativo, se guarda y se mantiene el del tema
+    if (LGListIsStyled(self) && ![v isKindOfClass:LGBackdropView.class]) {
+        if (LGIsDecorativeView(v)) {
+            objc_setAssociatedObject(self, &kLGOrigBgViewKey, v, LGRetain);
+            return;
+        }
+        objc_setAssociatedObject(self, &kLGListStyledKey, nil, LGRetain);   // fondo con contenido: se respeta
+    }
+    %orig;
+}
+
 - (void)setBackgroundColor:(UIColor *)color {
     %orig(LGFilterListBackground(self, color));
 }
@@ -1251,6 +1281,18 @@ static void LGRefreshAll(void) {
     %orig;
     LGStyleList(self);
 }
+- (void)setBackgroundView:(UIView *)v {
+    // Si WhatsApp vuelve a poner su fondo decorativo, se guarda y se mantiene el del tema
+    if (LGListIsStyled(self) && ![v isKindOfClass:LGBackdropView.class]) {
+        if (LGIsDecorativeView(v)) {
+            objc_setAssociatedObject(self, &kLGOrigBgViewKey, v, LGRetain);
+            return;
+        }
+        objc_setAssociatedObject(self, &kLGListStyledKey, nil, LGRetain);   // fondo con contenido: se respeta
+    }
+    %orig;
+}
+
 - (void)setBackgroundColor:(UIColor *)color {
     %orig(LGFilterListBackground(self, color));
 }
